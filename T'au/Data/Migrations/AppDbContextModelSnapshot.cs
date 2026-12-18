@@ -92,9 +92,16 @@ namespace Warhammer.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("BookBlurb")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("CampaignName")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsBookEntry")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("LastOpenedUtc")
                         .HasColumnType("TEXT");

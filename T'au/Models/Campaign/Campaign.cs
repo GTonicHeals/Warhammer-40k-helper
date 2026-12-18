@@ -36,4 +36,9 @@ public class Campaign
 
     // The current campaign is the one opened most recently; null on campaigns never switched to.
     public DateTime?            LastOpenedUtc { get; set; }
+
+    // A Campaign Book entry: a cleaned, shelved copy to start new runs from. Never current, never listed.
+    public bool                 IsBookEntry   { get; set; }
+    // The book entry's "back cover", written by the GM. Empty on live campaigns.
+    public string               BookBlurb     { get; set; } = "";
 }
