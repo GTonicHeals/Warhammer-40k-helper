@@ -29,6 +29,7 @@ public class CampaignManagerService(
 
     private static IQueryable<int> CurrentIdQuery(AppDbContext ctx) =>
         ctx.Campaigns
+            .Where(c => !c.IsBookEntry)
             .OrderByDescending(c => c.LastOpenedUtc.HasValue)
             .ThenByDescending(c => c.LastOpenedUtc)
             .ThenBy(c => c.Id)
@@ -39,6 +40,7 @@ public class CampaignManagerService(
         var currentId = await GetCurrentCampaignIdAsync();
         await using var ctx = await dbFactory.CreateDbContextAsync();
         var rows = await ctx.Campaigns
+            .Where(c => !c.IsBookEntry)
             .Select(c => new CampaignSummary(c.Id, c.CampaignName, c.Players.Count, c.BattleHistory.Count,
                                              c.LastOpenedUtc, c.Id == currentId))
             .ToListAsync();
@@ -54,9 +56,9 @@ public class CampaignManagerService(
     {
         await using var ctx = await dbFactory.CreateDbContextAsync();
         var now = DateTime.UtcNow;
-        var updated = await ctx.Campaigns.Where(c => c.Id == campaignId)
+        var updated = await ctx.Campaigns.Where(c => c.Id == campaignId && !c.IsBookEntry)
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastOpenedUtc, now));
-        if (updated == 0) throw new InvalidOperationException($"Campaign {campaignId} does not exist.");
+        if (updated == 0) throw new InvalidOperationException($"Campaign {campaignId} does not exist or is a Campaign Book entry.");
 
         Campaign = null;
         logger.LogInformation("Switched to campaign {Id}", campaignId);
