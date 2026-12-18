@@ -1,4 +1,4 @@
-﻿@page "/campaigns"
+@page "/campaigns"
 @rendermode InteractiveServer
 @using Warhammer.Models.Campaign
 @using Warhammer.Models.Crusade
@@ -374,7 +374,20 @@
     private async Task StartRunAsync(int id)
     {
         _busy = true;
-        await BookSvc.StartRunAsync(id, _runName);
+        _error = null;
+        try
+        {
+            await BookSvc.StartRunAsync(id, _runName);
+        }
+        catch (InvalidOperationException)
+        {
+            // Deleted in another tab or window since this list was loaded.
+            _error = "That book entry no longer exists, so no run was started.";
+            _runFromId = null;
+            await RefreshAsync();
+            _busy = false;
+            return;
+        }
         Nav.NavigateTo("war-room", forceLoad: true);
     }
 

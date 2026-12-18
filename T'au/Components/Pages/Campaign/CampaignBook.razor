@@ -50,6 +50,11 @@ else
             <a href="@($"campaign-book/{Id}#book-requisitions")">Requisitions</a>
         </nav>
 
+        @if (_error is not null)
+        {
+            <div id="book-error" class="alert alert-danger">@_error</div>
+        }
+
         <section id="book-summary" class="card bg-dark border-warning mb-4">
             <div class="card-body">
                 <div id="book-blurb" class="mb-3">
@@ -238,6 +243,7 @@ else
     private bool _isGm;
     private bool _loaded;
     private bool _busy;
+    private string? _error;
     private BookEntry? _entry;
     private bool   _editingBlurb;
     private string _blurbText = "";
@@ -271,7 +277,19 @@ else
     private async Task StartRunAsync()
     {
         _busy = true;
-        await BookSvc.StartRunAsync(Id, _runName);
+        _error = null;
+        try
+        {
+            await BookSvc.StartRunAsync(Id, _runName);
+        }
+        catch (InvalidOperationException)
+        {
+            // Deleted in another tab or window since this page was opened.
+            _error = "This book entry no longer exists, so no run was started.";
+            _runPrompt = false;
+            _busy = false;
+            return;
+        }
         Nav.NavigateTo("war-room", forceLoad: true);
     }
 

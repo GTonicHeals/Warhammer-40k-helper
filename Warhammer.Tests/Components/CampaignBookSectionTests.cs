@@ -95,6 +95,21 @@ public class CampaignBookSectionTests : SqliteTestBase, IDisposable
     }
 
     [Fact]
+    public async Task Start_run_of_entry_deleted_elsewhere_shows_error()
+    {
+        var id = await _book.ShelveAsync(_src, "Arc I", "", ["gm"], false);
+        var cut = RenderAsGm();
+        cut.WaitForElement(".book-entry");
+        cut.Find(".book-start").Click();
+        await _mgr.DeleteCampaignAsync(id);
+
+        cut.WaitForElement("#run-confirm").Click();
+
+        cut.WaitForElement(".alert-danger").TextContent.Should().Contain("no longer");
+        cut.FindAll(".book-entry").Should().BeEmpty("the list is refreshed");
+    }
+
+    [Fact]
     public async Task GM_start_run_switches_to_new_campaign()
     {
         await _book.ShelveAsync(_src, "Arc I", "", ["gm"], false);

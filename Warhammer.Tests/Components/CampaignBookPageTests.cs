@@ -108,6 +108,18 @@ public class CampaignBookPageTests : SqliteTestBase, IDisposable
     }
 
     [Fact]
+    public async Task Start_run_of_entry_deleted_elsewhere_shows_error()
+    {
+        var cut = RenderAsGm(_entry);
+        cut.WaitForElement("#book-start").Click();
+        await _mgr.DeleteCampaignAsync(_entry);
+
+        cut.WaitForElement("#run-confirm").Click();
+
+        cut.WaitForElement("#book-error").TextContent.Should().Contain("no longer");
+    }
+
+    [Fact]
     public void Live_campaign_id_shows_not_found()
     {
         var cut = RenderAsGm(_src);
