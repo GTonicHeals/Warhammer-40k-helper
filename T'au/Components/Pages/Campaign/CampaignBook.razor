@@ -1,0 +1,281 @@
+@page "/campaign-book/{Id:int}"
+@rendermode InteractiveServer
+@using Warhammer.Models.Campaign
+@using Warhammer.Services
+@using Warhammer.Services.Auth
+@using Microsoft.AspNetCore.Components.Authorization
+
+@inject CampaignBookService BookSvc
+@inject NavigationManager Nav
+
+@* A shelved campaign, read-only except for its blurb. GM only: it shows secret event text and private notes. *@
+@if (!_isGm)
+{
+    <PageTitle>GM only</PageTitle>
+    <GmOnlyNotice PageName="Campaign Book" />
+}
+else if (!_loaded)
+{
+    <p class="text-center text-muted mt-4"><em>Loading…</em></p>
+}
+else if (_entry is null)
+{
+    <PageTitle>Not found</PageTitle>
+    <div id="book-not-found" class="rules-container">
+        <h3>Not Found</h3>
+        <p>Sorry, the content you are looking for does not exist.</p>
+        <a href="campaigns" class="btn btn-outline-warning">Back to Campaigns</a>
+    </div>
+}
+else
+{
+    var c = _entry.Campaign;
+    var territories = c.MapNodes.OfType<Territory>().ToList();
+    var events      = c.MapNodes.OfType<CampaignEvent>().ToList();
+    var names       = c.MapNodes.ToDictionary(n => n.Id, n => n.Name);
+
+    <PageTitle>@c.CampaignName · Campaign Book</PageTitle>
+    <div class="rules-container campaign-book">
+        <div class="header-section text-center mb-3">
+            <div class="small text-muted"><a href="campaigns" class="text-muted">Campaigns</a> › Campaign Book</div>
+            <h1 class="page-title text-warning"><i class="bi bi-book-half me-2"></i>@c.CampaignName</h1>
+        </div>
+
+        <nav class="book-jump d-flex flex-wrap justify-content-center gap-3 mb-4 small">
+            <a href="@($"campaign-book/{Id}#book-summary")">Summary</a>
+            <a href="@($"campaign-book/{Id}#book-map")">Map</a>
+            <a href="@($"campaign-book/{Id}#book-territories")">Territories</a>
+            <a href="@($"campaign-book/{Id}#book-notes")">GM notes</a>
+            <a href="@($"campaign-book/{Id}#book-armies")">Armies</a>
+            <a href="@($"campaign-book/{Id}#book-requisitions")">Requisitions</a>
+        </nav>
+
+        <section id="book-summary" class="card bg-dark border-warning mb-4">
+            <div class="card-body">
+                <div id="book-blurb" class="mb-3">
+                    @if (_editingBlurb)
+                    {
+                        <textarea id="book-blurb-text" class="form-control mb-2" rows="4"
+                                  @bind="_blurbText" @bind:event="oninput"></textarea>
+                        <button id="book-blurb-save" class="btn btn-sm btn-warning" @onclick="SaveBlurbAsync" disabled="@_busy">Save</button>
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => _editingBlurb = false">Cancel</button>
+                    }
+                    else
+                    {
+                        @if (string.IsNullOrWhiteSpace(c.BookBlurb))
+                        {
+                            <p class="text-muted fst-italic mb-1">No blurb yet.</p>
+                        }
+                        else
+                        {
+                            <p class="book-blurb-text mb-1" style="white-space: pre-line;">@c.BookBlurb</p>
+                        }
+                        <button id="book-blurb-edit" class="btn btn-sm btn-outline-secondary" @onclick="StartEditBlurb">
+                            <i class="bi bi-pencil me-1"></i>Edit
+                        </button>
+                    }
+                </div>
+
+                <div id="book-facts" class="small">
+                    <p class="mb-2">
+                        @Title(c.MapBiome) world, @c.MapLandmass ·
+                        @Count(territories.Count, "territory", "territories") ·
+                        @Count(events.Count, "secret event", "secret events") ·
+                        @Count(c.GmNotebook.Count, "GM note", "GM notes") ·
+                        @Count(c.Requisitions.Count, "requisition", "requisitions")
+                    </p>
+                    @if (_entry.Armies.Count == 0)
+                    {
+                        <p class="text-muted mb-0">No armies kept.</p>
+                    }
+                    else
+                    {
+                        <ul class="mb-0">
+                            @foreach (var a in _entry.Armies)
+                            {
+                                <li>
+                                    <strong>@a.ArmyName</strong> (@a.Faction@(a.DetachmentName != "" ? $", {a.DetachmentName}" : "")) ·
+                                    @a.SupplyLimit pts supply · @Count(a.Units.Count, "unit", "units")
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+
+                <div class="mt-3">
+                    @if (_runPrompt)
+                    {
+                        <div class="d-flex gap-2 flex-wrap align-items-center">
+                            <label class="small" for="run-name">Name the new run:</label>
+                            <input id="run-name" class="form-control form-control-sm w-auto flex-grow-1"
+                                   @bind="_runName" @bind:event="oninput" />
+                            <button id="run-confirm" class="btn btn-sm btn-warning" @onclick="StartRunAsync" disabled="@_busy">Start</button>
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => _runPrompt = false">Cancel</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <button id="book-start" class="btn btn-warning" @onclick="() => { _runName = c.CampaignName; _runPrompt = true; }">
+                            <i class="bi bi-play-fill me-1"></i>Start a run
+                        </button>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <section id="book-map" class="mb-4">
+            <h2 class="h5 text-warning">Map</h2>
+            <CampaignMap Nodes="c.MapNodes"
+                         MapNotes="c.GmNotebook.Where(n => n.X >= 0).ToList()"
+                         Surface="WorldSurfaceSettings.From(c)"
+                         IsReadOnly="true"
+                         AllowPan="true"
+                         AllowDrag="false" />
+        </section>
+
+        <section id="book-territories" class="mb-4">
+            <h2 class="h5 text-warning">Territories and events</h2>
+            @foreach (var n in c.MapNodes.OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                <div class="border-bottom border-secondary py-2" @key="n.Id">
+                    <div>
+                        <strong>@n.Name</strong>
+                        <span class="badge @(n is CampaignEvent ? "bg-danger" : "bg-secondary") ms-1">@(n is CampaignEvent ? "Event" : "Territory")</span>
+                        @if (n is Territory { ControllingPlayerId: { } owner })
+                        {
+                            <span class="badge bg-warning text-dark ms-1">Held by @owner at start</span>
+                        }
+                    </div>
+                    @if (n.Description != "")
+                    {
+                        <p class="small mb-1" style="white-space: pre-line;">@n.Description</p>
+                    }
+                    @if (n.ConnectedNodeIds.Count > 0)
+                    {
+                        <div class="small text-muted">Links: @string.Join(", ", n.ConnectedNodeIds.Select(id => names.GetValueOrDefault(id, "(missing)")))</div>
+                    }
+                    @if (n is CampaignEvent ev)
+                    {
+                        @if (ev.AttachedToNodeId is { } at)
+                        {
+                            <div class="small text-muted">Attached to: @names.GetValueOrDefault(at, "(missing)")</div>
+                        }
+                        <div class="small mt-1"><i class="bi bi-incognito me-1 text-danger"></i><em>Secret:</em> @ev.SecretEventText</div>
+                    }
+                </div>
+            }
+        </section>
+
+        <section id="book-notes" class="mb-4">
+            <h2 class="h5 text-warning">GM notes</h2>
+            @foreach (var note in c.GmNotebook.OrderByDescending(n => n.IsStarred).ThenBy(n => n.CreatedAt))
+            {
+                <article class="border-bottom border-secondary py-2" @key="note.Id">
+                    <div>
+                        @if (note.IsStarred) { <i class="bi bi-star-fill text-warning me-1"></i> }
+                        <strong>@note.Title</strong>
+                        @if (note.Tags != "") { <span class="small text-muted ms-2">@note.Tags</span> }
+                    </div>
+                    @if (note.Summary != "") { <p class="small fst-italic mb-1">@note.Summary</p> }
+                    <div class="small" style="white-space: pre-line;">@note.Content</div>
+                    @if (note.Secret != "")
+                    {
+                        <div class="small mt-1"><i class="bi bi-incognito me-1 text-danger"></i><em>Secret:</em> @note.Secret</div>
+                    }
+                </article>
+            }
+        </section>
+
+        <section id="book-armies" class="mb-4">
+            <h2 class="h5 text-warning">Armies</h2>
+            @foreach (var a in _entry.Armies)
+            {
+                <div class="mb-3" @key="a.Id">
+                    <h3 class="h6 mb-1">@a.ArmyName <span class="text-muted">· @a.Faction</span></h3>
+                    <div class="small text-muted mb-1">
+                        @(a.DetachmentName != "" ? a.DetachmentName + " · " : "")Supply limit @a.SupplyLimit · @a.RequisitionPoints RP
+                        @if (a.CustomTraits.Count > 0) { <span> · Traits: @string.Join(", ", a.CustomTraits.Select(t => t.Name))</span> }
+                    </div>
+                    <table class="table table-dark table-sm small mb-0">
+                        <thead><tr><th>Unit</th><th>Datasheet</th><th class="text-end">Points</th><th class="text-end">Models</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var u in a.Units.OrderBy(u => u.UnitName))
+                            {
+                                <tr @key="u.Id">
+                                    <td>@u.UnitName</td>
+                                    <td>@u.DatasheetName</td>
+                                    <td class="text-end">@u.TotalPoints</td>
+                                    <td class="text-end">@u.ModelCount</td>
+                                    <td>
+                                        @if (u.IsCharacter) { <span class="badge bg-secondary">Character</span> }
+                                        @if (u.IsTitanic) { <span class="badge bg-secondary ms-1">Titanic</span> }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <section id="book-requisitions" class="mb-4">
+            <h2 class="h5 text-warning">Requisitions</h2>
+            @foreach (var r in c.Requisitions)
+            {
+                <div class="border-bottom border-secondary py-2 small" @key="r.Id">
+                    <strong>@r.Name</strong> <span class="text-muted">· @r.Cost RP · @r.Timing</span>
+                    <div>@r.Effect</div>
+                </div>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _isGm;
+    private bool _loaded;
+    private bool _busy;
+    private BookEntry? _entry;
+    private bool   _editingBlurb;
+    private string _blurbText = "";
+    private bool   _runPrompt;
+    private string _runName = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _isGm = AuthState is not null && (await AuthState).User.IsInRole(GmIdentity.Role);
+        if (!_isGm) return;
+        _entry = await BookSvc.LoadAsync(Id);
+        _loaded = true;
+    }
+
+    private void StartEditBlurb()
+    {
+        _blurbText = _entry!.Campaign.BookBlurb;
+        _editingBlurb = true;
+    }
+
+    private async Task SaveBlurbAsync()
+    {
+        _busy = true;
+        await BookSvc.SetBlurbAsync(Id, _blurbText);
+        _entry = await BookSvc.LoadAsync(Id);
+        _editingBlurb = false;
+        _busy = false;
+    }
+
+    // A full reload, like Open on the Campaigns page, so every page starts on the new run.
+    private async Task StartRunAsync()
+    {
+        _busy = true;
+        await BookSvc.StartRunAsync(Id, _runName);
+        Nav.NavigateTo("war-room", forceLoad: true);
+    }
+
+    private static string Count(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
+
+    private static string Title(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+}
