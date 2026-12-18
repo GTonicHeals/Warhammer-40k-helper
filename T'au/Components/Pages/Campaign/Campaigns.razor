@@ -1,9 +1,13 @@
-@page "/campaigns"
+﻿@page "/campaigns"
 @rendermode InteractiveServer
 @using Warhammer.Models.Campaign
+@using Warhammer.Models.Crusade
 @using Warhammer.Services
+@using Warhammer.Services.Auth
+@using Microsoft.AspNetCore.Components.Authorization
 
 @inject CampaignManagerService CampaignSvc
+@inject CampaignBookService BookSvc
 @inject NavigationManager Nav
 
 <PageTitle>Campaigns</PageTitle>
@@ -78,6 +82,13 @@
                                         <i class="bi bi-box-arrow-in-right me-1"></i> Open
                                     </button>
                                 }
+                                @if (_isGm)
+                                {
+                                    <button class="btn btn-sm btn-outline-warning shelve-btn" title="Put on shelf"
+                                            @onclick="() => StartShelveAsync(c)" disabled="@_busy">
+                                        <i class="bi bi-book"></i>
+                                    </button>
+                                }
                                 <button class="btn btn-sm btn-outline-secondary" title="Rename"
                                         @onclick="() => StartRename(c)" disabled="@_busy">
                                     <i class="bi bi-pencil"></i>
@@ -115,10 +126,171 @@
                                 </td>
                             </tr>
                         }
+                        @if (_shelvingId == c.Id)
+                        {
+                            <tr>
+                                <td colspan="5" class="c-full">
+                                    <div class="card bg-dark border-warning shelve-panel">
+                                        <div class="card-body">
+                                            <h2 class="h6 text-warning mb-1"><i class="bi bi-book me-1"></i>Put on shelf</h2>
+                                            <p class="small text-muted mb-3">
+                                                Saves a clean copy to the Campaign Book for a new group: no battles, stats at zero,
+                                                events hidden, notes private. @c.Name itself is not changed.
+                                            </p>
+                                            <label class="form-label small" for="shelve-name">Book entry name</label>
+                                            <input class="form-control form-control-sm mb-2" id="shelve-name"
+                                                   @bind="_shelveName" @bind:event="oninput" />
+                                            <label class="form-label small" for="shelve-blurb">Blurb (optional): what is this campaign about?</label>
+                                            <textarea class="form-control form-control-sm mb-3" id="shelve-blurb" rows="3"
+                                                      @bind="_shelveBlurb" @bind:event="oninput"></textarea>
+                                            <div class="small mb-1">Armies to keep (the new group brings their own):</div>
+                                            @if (_shelveArmies.Count == 0)
+                                            {
+                                                <p class="small text-muted mb-2">This campaign has no armies.</p>
+                                            }
+                                            @foreach (var a in _shelveArmies)
+                                            {
+                                                <div class="form-check" @key="a.Id">
+                                                    <input class="form-check-input shelve-army" type="checkbox" id="@($"shelve-army-{a.Id}")"
+                                                           value="@a.Id" checked="@_keptArmies.Contains(a.Id)"
+                                                           @onchange="e => ToggleArmy(a.Id, e.Value is true)" />
+                                                    <label class="form-check-label" for="@($"shelve-army-{a.Id}")">
+                                                        @a.ArmyName <span class="text-muted">(@a.Faction)</span>
+                                                        @if (a.IsGmArmy) { <span class="badge bg-danger ms-1">GM</span> }
+                                                    </label>
+                                                </div>
+                                            }
+                                            <div class="form-check mt-2">
+                                                <input class="form-check-input" type="checkbox" id="shelve-clear-control" @bind="_shelveClearControl" />
+                                                <label class="form-check-label" for="shelve-clear-control">
+                                                    Clear all territory control <span class="text-muted small">(tick if this campaign has been played)</span>
+                                                </label>
+                                            </div>
+                                            <div class="d-flex gap-2 mt-3">
+                                                <button class="btn btn-sm btn-warning" id="shelve-confirm" @onclick="() => ShelveAsync(c.Id)" disabled="@_busy">
+                                                    Put on shelf
+                                                </button>
+                                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => _shelvingId = null">Cancel</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
                     }
                 </tbody>
             </table>
         </div>
+
+        @if (_isGm && _book is not null)
+        {
+            <section id="campaign-book" class="mt-5">
+                <h2 class="h4 text-warning"><i class="bi bi-bookshelf me-2"></i>Campaign Book</h2>
+                <p class="text-muted small">Shelved campaigns. Read one, or start a fresh run of it for a new group.</p>
+                @if (_book.Count == 0)
+                {
+                    <p class="text-muted"><em>The shelf is empty. Use <i class="bi bi-book"></i> on a campaign to put it here.</em></p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-dark table-hover align-middle campaigns-table">
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th class="text-center">Territories</th>
+                                    <th class="text-center">Armies</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var b in _book)
+                                {
+                                    <tr @key="b.Id" class="book-entry">
+                                        <td class="c-name">
+                                            @if (_renamingBookId == b.Id)
+                                            {
+                                                <div class="d-flex gap-2">
+                                                    <input class="form-control form-control-sm" @bind="_renameText" @bind:event="oninput" />
+                                                    <button class="btn btn-sm btn-warning" @onclick="() => RenameBookAsync(b.Id)" disabled="@_busy">Save</button>
+                                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => _renamingBookId = null">Cancel</button>
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <span class="fw-bold">@b.Name</span>
+                                                @if (b.BlurbFirstLine != "")
+                                                {
+                                                    <div class="small text-muted">@b.BlurbFirstLine</div>
+                                                }
+                                            }
+                                        </td>
+                                        <td class="text-center" data-label="Territories">@b.TerritoryCount</td>
+                                        <td class="text-center" data-label="Armies">@b.ArmyCount</td>
+                                        <td class="text-end text-nowrap c-actions">
+                                            <a class="btn btn-sm btn-outline-warning book-read" href="@($"campaign-book/{b.Id}")">
+                                                <i class="bi bi-book-half me-1"></i> Read
+                                            </a>
+                                            <button class="btn btn-sm btn-warning book-start" @onclick="() => StartRunPrompt(b)" disabled="@_busy">
+                                                <i class="bi bi-play-fill me-1"></i> Start a run
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-secondary book-rename" title="Rename"
+                                                    @onclick="() => StartRenameBook(b)" disabled="@_busy">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-danger book-delete" title="Delete"
+                                                    @onclick="() => StartDeleteBook(b)" disabled="@_busy">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                    @if (_runFromId == b.Id)
+                                    {
+                                        <tr>
+                                            <td colspan="4" class="c-full">
+                                                <div class="d-flex gap-2 flex-wrap align-items-center">
+                                                    <label class="small" for="run-name">Name the new run:</label>
+                                                    <input class="form-control form-control-sm w-auto flex-grow-1" id="run-name"
+                                                           @bind="_runName" @bind:event="oninput" />
+                                                    <button class="btn btn-sm btn-warning" id="run-confirm" @onclick="() => StartRunAsync(b.Id)" disabled="@_busy">
+                                                        Start
+                                                    </button>
+                                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => _runFromId = null">Cancel</button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    }
+                                    @if (_deletingBookId == b.Id)
+                                    {
+                                        <tr>
+                                            <td colspan="4" class="c-full">
+                                                <div class="alert alert-danger mb-0">
+                                                    <p class="mb-2">
+                                                        This permanently deletes the book entry <strong>@b.Name</strong>.
+                                                        Runs already started from it are kept. Type the name to confirm.
+                                                    </p>
+                                                    <div class="d-flex gap-2 flex-wrap">
+                                                        <input class="form-control form-control-sm c-delete-input book-delete-input"
+                                                               @bind="_deleteText" @bind:event="oninput" placeholder="@b.Name" />
+                                                        <button class="btn btn-sm btn-danger flex-shrink-0 book-delete-confirm"
+                                                                @onclick="() => DeleteBookAsync(b.Id)" disabled="@(_busy || _deleteText != b.Name)">
+                                                            Delete forever
+                                                        </button>
+                                                        <button class="btn btn-sm btn-outline-secondary flex-shrink-0" @onclick="() => _deletingBookId = null">
+                                                            Cancel
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+        }
     }
 </div>
 
@@ -132,9 +304,111 @@
     private bool    _busy;
     private string? _error;
 
-    protected override async Task OnInitializedAsync() => await RefreshAsync();
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+    private bool _isGm;
 
-    private async Task RefreshAsync() => _campaigns = await CampaignSvc.ListCampaignsAsync();
+    // Campaign Book (GM only)
+    private IReadOnlyList<BookEntrySummary>? _book;
+    private int?    _shelvingId;
+    private string  _shelveName = "";
+    private string  _shelveBlurb = "";
+    private bool    _shelveClearControl;
+    private IReadOnlyList<OrderOfBattle> _shelveArmies = [];
+    private readonly HashSet<string> _keptArmies = new();
+    private int?    _runFromId;
+    private string  _runName = "";
+    private int?    _renamingBookId;
+    private int?    _deletingBookId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isGm = AuthState is not null && (await AuthState).User.IsInRole(GmIdentity.Role);
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _campaigns = await CampaignSvc.ListCampaignsAsync();
+        if (_isGm) _book = await BookSvc.ListAsync();
+    }
+
+    private void CloseInlinePanels()
+    {
+        _renamingId = _deletingId = _shelvingId = _runFromId = _renamingBookId = _deletingBookId = null;
+    }
+
+    private async Task StartShelveAsync(CampaignSummary c)
+    {
+        CloseInlinePanels();
+        _shelveName = c.Name;
+        _shelveBlurb = "";
+        _shelveClearControl = false;
+        _shelveArmies = await BookSvc.ListArmiesAsync(c.Id);
+        _keptArmies.Clear();
+        foreach (var a in _shelveArmies.Where(a => a.IsGmArmy)) _keptArmies.Add(a.Id);
+        _shelvingId = c.Id;
+    }
+
+    private void ToggleArmy(string id, bool keep)
+    {
+        if (keep) _keptArmies.Add(id); else _keptArmies.Remove(id);
+    }
+
+    private async Task ShelveAsync(int id)
+    {
+        _busy = true;
+        await BookSvc.ShelveAsync(id, _shelveName, _shelveBlurb, _keptArmies.ToList(), _shelveClearControl);
+        _shelvingId = null;
+        await RefreshAsync();
+        _busy = false;
+    }
+
+    private void StartRunPrompt(BookEntrySummary b)
+    {
+        CloseInlinePanels();
+        _runName = b.Name;
+        _runFromId = b.Id;
+    }
+
+    // A full reload, like Open, so every page starts on the new run.
+    private async Task StartRunAsync(int id)
+    {
+        _busy = true;
+        await BookSvc.StartRunAsync(id, _runName);
+        Nav.NavigateTo("war-room", forceLoad: true);
+    }
+
+    private void StartRenameBook(BookEntrySummary b)
+    {
+        CloseInlinePanels();
+        _renamingBookId = b.Id;
+        _renameText = b.Name;
+    }
+
+    private async Task RenameBookAsync(int id)
+    {
+        _busy = true;
+        await CampaignSvc.RenameCampaignAsync(id, _renameText);
+        _renamingBookId = null;
+        await RefreshAsync();
+        _busy = false;
+    }
+
+    private void StartDeleteBook(BookEntrySummary b)
+    {
+        CloseInlinePanels();
+        _deletingBookId = b.Id;
+        _deleteText = "";
+    }
+
+    private async Task DeleteBookAsync(int id)
+    {
+        _busy = true;
+        await CampaignSvc.DeleteCampaignAsync(id);
+        _deletingBookId = null;
+        await RefreshAsync();
+        _busy = false;
+    }
 
     // A full reload so every page's cached campaign and the sidebar's Crusade list start fresh.
     private async Task OpenAsync(int id)
@@ -153,7 +427,7 @@
 
     private void StartRename(CampaignSummary c)
     {
-        _deletingId = null;
+        CloseInlinePanels();
         _renamingId = c.Id;
         _renameText = c.Name;
     }
@@ -169,7 +443,7 @@
 
     private void StartDelete(CampaignSummary c)
     {
-        _renamingId = null;
+        CloseInlinePanels();
         _deletingId = c.Id;
         _deleteText = "";
     }
