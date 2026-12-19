@@ -6,6 +6,7 @@
 @using Warhammer.Models.Campaign
 @using Warhammer.Services.Crusade
 @using Warhammer.Services
+@using Warhammer.Services.Auth
 @using Warhammer.Components.Pages.Battle
 @inject CrusadeManagerService CrusadeMgr
 @inject CampaignManagerService CampaignSvc
@@ -132,8 +133,90 @@
 
         <h3 class="text-warning"><i class="bi bi-people"></i> Order of Battle (@_crusade.Units.Count)</h3>
 
+        @if (_isGm && !_crusade.IsGmArmy)
+        {
+            <div id="grant-panel" class="grant-panel mb-3">
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                    <span class="text-warning fw-semibold"><i class="bi bi-gift me-1"></i>Available to buy (@_crusade.AvailableUnits.Count)</span>
+                    <span class="small text-secondary">Only you see this panel.</span>
+                    <button id="grant-open" class="btn btn-sm btn-outline-warning ms-auto" @onclick="ToggleGrantPickerAsync">
+                        <i class="bi bi-plus-lg"></i> Grant unit
+                    </button>
+                </div>
+                @if (_crusade.AvailableUnits.Count == 0)
+                {
+                    <p class="small text-secondary mb-0"><em>Nothing granted yet.</em></p>
+                }
+                @foreach (var g in _crusade.AvailableUnits)
+                {
+                    <div class="grant-row">
+                        <div>
+                            <span class="text-white">@g.DatasheetName</span>
+                            <span class="small text-secondary ms-1">@g.Points pts · @FactionOf(g.RosterId)</span>
+                            @if (!string.IsNullOrEmpty(g.Note))
+                            {
+                                <div class="small fst-italic text-secondary">@g.Note</div>
+                            }
+                        </div>
+                        <button class="btn btn-sm btn-outline-secondary ms-auto" data-remove-grant="@g.Id"
+                                aria-label="@($"Remove grant {g.DatasheetName}")" @onclick="() => RemoveGrantAsync(g.Id)">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
+                    </div>
+                }
+                @if (_grantPickerOpen)
+                {
+                    <div class="grant-picker mt-2">
+                        <select id="grant-roster" class="form-select form-select-sm bg-dark text-white border-secondary mb-2"
+                                aria-label="Roster to grant from" value="@_grantRoster"
+                                @onchange="e => SetGrantRosterAsync(e.Value?.ToString() ?? string.Empty)">
+                            @foreach (var id in _rosterIds)
+                            {
+                                <option value="@id">@id.ToUpperInvariant() — @FactionOf(id)</option>
+                            }
+                        </select>
+                        <div class="wc-unit-grid mb-2">
+                            @foreach (var u in GrantPickerUnits)
+                            {
+                                <div class="wc-tile @(u.Name == _grantUnit ? "wc-tile-atk-on" : "")" data-grant-unit="@u.Name"
+                                     @onclick="() => _grantUnit = u.Name">
+                                    <div class="wc-tile-top">
+                                        <i class="bi bi-person-fill wc-tile-ico"></i>
+                                        <span class="wc-tile-name">@u.Name</span>
+                                    </div>
+                                    <div class="wc-tile-foot"><span style="font-size:0.75rem;color:#aaa;">@GrantRules.PointsOf(u) pts</span></div>
+                                </div>
+                            }
+                        </div>
+                        <input id="grant-note" class="form-control form-control-sm bg-dark text-white border-secondary"
+                               placeholder="Why? (optional, e.g. Freed at Stockade 9)" aria-label="Grant note" @bind="_grantNote" />
+                        <div class="d-flex gap-2 justify-content-end mt-2">
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="CloseGrantPicker">Cancel</button>
+                            <button id="grant-confirm" class="btn btn-sm btn-warning" disabled="@string.IsNullOrEmpty(_grantUnit)"
+                                    @onclick="GrantAsync">
+                                <i class="bi bi-gift"></i> Grant
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
         <div class="add-unit-form mb-3">
-            @if (string.IsNullOrEmpty(_crusade.PlayerId))
+            @if (!_crusade.IsGmArmy)
+            {
+                @if (_crusade.AvailableUnits.Count == 0)
+                {
+                    <p class="grant-empty text-muted mb-0"><em>No units available. Your Game Master grants units as the campaign unfolds.</em></p>
+                }
+                else
+                {
+                    <button class="btn btn-warning w-100 py-2 fw-bold" @onclick="OpenAddUnitModal">
+                        <i class="bi bi-plus-circle me-2"></i> Select Unit to Add (@_crusade.AvailableUnits.Count available)
+                    </button>
+                }
+            }
+            else if (string.IsNullOrEmpty(_crusade.PlayerId))
             {
                 <p class="text-muted mb-0">
                     <em>Add Unit unavailable — no bound player roster.</em>
@@ -504,7 +587,68 @@
     </div>
 }
 
-@if (_showAddUnitModal && _crusade is not null)
+@if (_showAddUnitModal && _crusade is { IsGmArmy: false })
+{
+    <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseAddUnitModal"></div>
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseAddUnitModal">
+        <div class="modal-dialog modal-dialog-centered modal-lg" @onclick:stopPropagation="true">
+            <div class="modal-content bg-dark border-warning text-light">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title text-warning"><i class="bi bi-person-plus me-2"></i>Select Unit to Add</h5>
+                    <button type="button" class="btn-close btn-close-white" aria-label="Close" @onclick="CloseAddUnitModal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-secondary">Units your Game Master has made available. Buying one spends Supply.</p>
+                    <div class="wc-unit-grid">
+                        @foreach (var g in _crusade.AvailableUnits)
+                        {
+                            var missing = DatasheetOf(g) is null;
+                            var overBy = GrantRules.OverBy(_crusade, g);
+                            <button type="button" class="wc-tile @(g.Id == _selectedGrantId ? "wc-tile-atk-on" : "")"
+                                    data-buy-grant="@g.Id" disabled="@(missing || overBy > 0)"
+                                    title="@(missing ? "This datasheet is no longer in its roster file" : overBy > 0 ? $"Buying this unit puts the Order of Battle {overBy} pts over its Supply Limit" : null)"
+                                    @onclick="() => PickGrant(g)">
+                                <span class="wc-tile-top">
+                                    <i class="bi bi-person-fill wc-tile-ico"></i>
+                                    <span class="wc-tile-name">@g.DatasheetName</span>
+                                </span>
+                                <span class="grant-source">@FactionOf(g.RosterId)</span>
+                                @if (!string.IsNullOrEmpty(g.Note))
+                                {
+                                    <span class="grant-note">@g.Note</span>
+                                }
+                                <span class="wc-tile-foot">
+                                    @if (missing)
+                                    {
+                                        <span class="me-auto" style="font-size:0.7rem;color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> Datasheet not found</span>
+                                    }
+                                    else if (overBy > 0)
+                                    {
+                                        <span class="me-auto" style="font-size:0.7rem;color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> +@overBy over</span>
+                                    }
+                                    <span style="font-size:0.75rem;color:#aaa;">@g.Points pts</span>
+                                </span>
+                            </button>
+                        }
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary d-flex justify-content-between">
+                    <label class="form-check-label">
+                        <input type="checkbox" class="form-check-input me-1" @bind="_newUnitCharacter" /> CHARACTER
+                    </label>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary" @onclick="CloseAddUnitModal">Cancel</button>
+                        <button class="btn btn-warning" @onclick="BuyGrantAsync" disabled="@string.IsNullOrEmpty(_selectedGrantId)">
+                            <i class="bi bi-plus-lg"></i> Confirm Add
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showAddUnitModal && _crusade is { IsGmArmy: true })
 {
     <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseAddUnitModal"></div>
     <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseAddUnitModal">
@@ -636,6 +780,7 @@
         color: #ddd;
     }
     .add-unit-form,
+    .grant-panel,
     .add-custom-trait-form {
         background: #2a2a2a;
         border: 1px solid #444;
@@ -692,6 +837,11 @@
     .wc-tile-ico { font-size: 0.65rem; color: #555; flex-shrink: 0; margin-top: 2px; }
     .wc-tile-name { font-size: 0.78rem; font-weight: 600; color: #d0d0d0; line-height: 1.25; word-break: break-word; }
     .wc-tile-foot { display: flex; justify-content: flex-end; }
+    button.wc-tile { color: inherit; text-align: left; width: 100%; }
+    button.wc-tile:disabled { opacity: 0.55; cursor: not-allowed; }
+    .grant-source { font-size: 0.7rem; color: #9a9a9a; }
+    .grant-note { font-size: 0.72rem; color: #bbb; font-style: italic; }
+    .grant-row { display: flex; align-items: center; gap: 0.5rem; padding: 6px 0; border-top: 1px solid #3a3a3a; }
     /* Phones: the army name gets its own line; unit stat inputs line up under wrapped labels. */
     @@media (max-width: 640px) {
         .crusade-head { flex-wrap: wrap; gap: 0.5rem; }
@@ -720,7 +870,103 @@
     private bool _newUnitCharacter;
     private bool _showAddUnitModal = false;
     private void OpenAddUnitModal() => _showAddUnitModal = true;
-    private void CloseAddUnitModal() { _showAddUnitModal = false; _selectedUnitKey = ""; _unitSearch = ""; }
+    private void CloseAddUnitModal() { _showAddUnitModal = false; _selectedUnitKey = ""; _unitSearch = ""; _selectedGrantId = ""; }
+
+    // ── Granted units ───────────────────────────────────────────────────
+    // Only the GM (see Services/Auth/GmIdentity.cs) grants and removes; players buy from the list.
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+    private bool _isGm;
+
+    // Roster id → its units by name, the names it lists at more than one size, and its faction.
+    private readonly Dictionary<string, IReadOnlyDictionary<string, Selection>> _unitsByRoster = new();
+    private readonly Dictionary<string, HashSet<string>> _ambiguousByRoster = new();
+    private readonly Dictionary<string, string> _factionByRoster = new();
+
+    private bool _grantPickerOpen;
+    private IReadOnlyList<string> _rosterIds = [];
+    private string _grantRoster = "", _grantUnit = "", _grantNote = "";
+    private string _selectedGrantId = "";
+
+    private async Task EnsureRosterAsync(string rosterId)
+    {
+        if (string.IsNullOrEmpty(rosterId) || _unitsByRoster.ContainsKey(rosterId)) return;
+        var roster = await RosterLoader.LoadRosterAsync(rosterId);
+        _unitsByRoster[rosterId] = await RosterLoader.UnitsByNameAsync(rosterId);
+        // Same datasheet taken twice at different sizes: the roster cannot say which card is which.
+        _ambiguousByRoster[rosterId] = RosterLoadService.GetPlayableUnits(roster)
+            .GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(UnitStrength.FromRoster).Distinct().Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var catalogue = roster?.Roster?.Forces?.FirstOrDefault()?.CatalogueName ?? "";
+        var cut = catalogue.LastIndexOf(" - ", StringComparison.Ordinal);
+        _factionByRoster[rosterId] = cut >= 0 ? catalogue[(cut + 3)..] : catalogue;
+    }
+
+    private Selection? DatasheetIn(string rosterId, string? name) =>
+        _unitsByRoster.TryGetValue(rosterId, out var units) && units.TryGetValue(name ?? "", out var sel) ? sel : null;
+
+    private Selection? DatasheetOf(GrantedUnit g) => DatasheetIn(g.RosterId, g.DatasheetName);
+
+    private string FactionOf(string rosterId) =>
+        _factionByRoster.TryGetValue(rosterId, out var f) && f != "" ? f : rosterId.ToUpperInvariant();
+
+    private IEnumerable<Selection> GrantPickerUnits =>
+        _unitsByRoster.TryGetValue(_grantRoster, out var units) ? units.Values.OrderBy(u => u.Name) : [];
+
+    private async Task ToggleGrantPickerAsync()
+    {
+        if (_grantPickerOpen) { CloseGrantPicker(); return; }
+        _rosterIds = await RosterLoader.GetActivePlayerIdsAsync();
+        foreach (var id in _rosterIds) await EnsureRosterAsync(id);
+        _grantRoster = _rosterIds.Contains(_crusade?.PlayerId ?? "") ? _crusade!.PlayerId : _rosterIds.FirstOrDefault() ?? "";
+        _grantUnit = _grantNote = "";
+        _grantPickerOpen = true;
+    }
+
+    private async Task SetGrantRosterAsync(string rosterId)
+    {
+        await EnsureRosterAsync(rosterId);
+        _grantRoster = rosterId;
+        _grantUnit = "";
+    }
+
+    private void CloseGrantPicker()
+    {
+        _grantPickerOpen = false;
+        _grantUnit = _grantNote = "";
+    }
+
+    private async Task GrantAsync()
+    {
+        if (_crusade is null || DatasheetIn(_grantRoster, _grantUnit) is not { } unit) return;
+        var (rosterId, note) = (_grantRoster, _grantNote);
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Grant(o, rosterId, unit, note, DateTime.UtcNow));
+        CloseGrantPicker();
+    }
+
+    private async Task RemoveGrantAsync(string grantId)
+    {
+        if (_crusade is null) return;
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Remove(o, grantId));
+    }
+
+    // Picking a tile defaults the CHARACTER checkbox from the datasheet keywords.
+    private void PickGrant(GrantedUnit g)
+    {
+        _selectedGrantId = g.Id;
+        _newUnitCharacter = DatasheetOf(g) is { } sel && CrusadeUnitFlags.FromKeywords(RosterHelper.GetKeywords(sel)).IsCharacter;
+    }
+
+    private async Task BuyGrantAsync()
+    {
+        if (_crusade?.AvailableUnits.FirstOrDefault(g => g.Id == _selectedGrantId) is not { } grant) return;
+        var (datasheet, isCharacter) = (DatasheetOf(grant), _newUnitCharacter);
+        // Bought or not (the GM may have removed it meanwhile), the list now shows what is stored.
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Buy(o, grant.Id, datasheet, isCharacter));
+        CloseAddUnitModal();
+        _newUnitCharacter = false;
+    }
 
     private string _unitSearch = "";
     private IEnumerable<AvailableUnit> FilteredUnits =>
@@ -765,7 +1011,10 @@
         _crusade = null;
         _availableUnits = new();
         _selectionsByName = new(StringComparer.OrdinalIgnoreCase);
-        _ambiguousSizes.Clear();
+        _unitsByRoster.Clear();
+        _ambiguousByRoster.Clear();
+        _factionByRoster.Clear();
+        CloseGrantPicker();
         _upgradePanelOpen.Clear();
         _scarChoice.Clear();
         _showRequisitions = false;
@@ -779,6 +1028,7 @@
     private async Task LoadAsync()
     {
         _loadedId = Id;
+        _isGm = AuthState is not null && (await AuthState).User.IsInRole(GmIdentity.Role);
         await Traits.EnsureLoadedAsync();
         await CrusadeMgr.LoadAllCrusadesAsync();
         _crusade = CrusadeMgr.GetCrusade(Id);
@@ -788,13 +1038,7 @@
             var roster = await RosterLoader.LoadRosterAsync(_crusade.PlayerId);
             if (roster != null)
             {
-                var all = RosterLoadService.GetPlayableUnits(roster).ToList();
-                // Same datasheet taken twice at different sizes: the roster cannot say which card is which.
-                _ambiguousSizes = all.GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase)
-                    .Where(g => g.Select(UnitStrength.FromRoster).Distinct().Count() > 1)
-                    .Select(g => g.Key)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var sels = all
+                var sels = RosterLoadService.GetPlayableUnits(roster)
                     .DistinctBy(u => u.Name)
                     .ToList();
                 _selectionsByName = sels.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
@@ -803,6 +1047,16 @@
                     .OrderBy(u => u.Name)
                     .ToList();
             }
+        }
+
+        // Every roster a card or a grant comes from: the army's own, plus those of granted units.
+        if (_crusade is not null)
+        {
+            var rosterIds = _crusade.Units.Select(c => CardRoster.For(_crusade, c))
+                .Concat(_crusade.AvailableUnits.Select(g => g.RosterId))
+                .Append(_crusade.PlayerId)
+                .Distinct();
+            foreach (var id in rosterIds) await EnsureRosterAsync(id);
         }
 
         _requisitions = (await CampaignSvc.LoadCampaignAsync()).Requisitions;
@@ -821,12 +1075,11 @@
     }
 
     // Sets the unit size and wounds from the matching roster datasheet. False when the roster cannot tell.
-    private HashSet<string> _ambiguousSizes = new(StringComparer.OrdinalIgnoreCase);
-
     private bool FillStrengthFromRoster(CrusadeUnitCard card)
     {
-        if (_ambiguousSizes.Contains(card.DatasheetName ?? "")) return false;
-        if (!_selectionsByName.TryGetValue(card.DatasheetName ?? "", out var sel)) return false;
+        var rosterId = CardRoster.For(_crusade!, card);
+        if (_ambiguousByRoster.TryGetValue(rosterId, out var ambiguous) && ambiguous.Contains(card.DatasheetName ?? "")) return false;
+        if (DatasheetIn(rosterId, card.DatasheetName) is not { } sel) return false;
         var (count, wounds) = UnitStrength.FromRoster(sel);
         if (count == 0) return false;
         card.ModelCount = count;
@@ -950,8 +1203,7 @@
         await SaveAsync();
     }
 
-    private Selection? RosterUnitOf(CrusadeUnitCard unit) =>
-        _selectionsByName.TryGetValue(unit.DatasheetName ?? "", out var sel) ? sel : null;
+    private Selection? RosterUnitOf(CrusadeUnitCard unit) => DatasheetIn(CardRoster.For(_crusade!, unit), unit.DatasheetName);
 
     private async Task AddHonour(CrusadeUnitCard unit, AppliedTrait applied)
     {

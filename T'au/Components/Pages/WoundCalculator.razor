@@ -129,7 +129,7 @@
     var muProfiles = GetAllProfilesRecursive(mu, "Unit").DistinctBy(p => p.Name).ToList();
     var muRanged   = GetAllProfilesRecursive(mu, "Ranged Weapons").DistinctBy(w => w.Name).ToList();
     var muMelee    = GetAllProfilesRecursive(mu, "Melee Weapons").DistinctBy(w => w.Name).ToList();
-    var muAbils    = GetAbilities(mu);
+    var muAbils    = AbilitiesOf(ModalUnit);
     var muKws      = GetKeywords(mu);
     <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseUnitDetails"></div>
     <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseUnitDetails">
@@ -371,17 +371,16 @@
 
             if (string.IsNullOrEmpty(crusade.PlayerId)) continue;
 
-            var roster = await RosterLoader.LoadRosterAsync(crusade.PlayerId);
-            if (roster == null) continue;
-
-            var selectionsByName = RosterLoadService.GetPlayableUnits(roster)
-                .DistinctBy(u => u.Name)
-                .ToDictionary(u => u.Name, StringComparer.OrdinalIgnoreCase);
+            var hostRules = ArmyRules.Of(await RosterLoader.LoadRosterAsync(crusade.PlayerId));
 
             foreach (var card in crusade.Units)
             {
                 if (string.IsNullOrEmpty(card.DatasheetName)) continue;
-                if (!selectionsByName.TryGetValue(card.DatasheetName, out var selection)) continue;
+                var rosterId = Warhammer.Services.Crusade.CardRoster.For(crusade, card);
+                var units = await RosterLoader.UnitsByNameAsync(rosterId);
+                if (!units.TryGetValue(card.DatasheetName, out var selection)) continue;
+                var foreign = rosterId != crusade.PlayerId;
+                var sourceRules = foreign ? ArmyRules.Of(await RosterLoader.LoadRosterAsync(rosterId)) : null;
 
                 var label = string.IsNullOrWhiteSpace(card.UnitName) ? card.DatasheetName : card.UnitName;
                 AllUnits.Add(new UnitEntry(
@@ -391,7 +390,9 @@
                     Group:          group,
                     Unit:           selection,
                     DetachmentName: crusade.DetachmentName,
-                    CrusadeData:    card
+                    CrusadeData:    card,
+                    ArmyRuleSwapFrom: sourceRules,
+                    ArmyRuleSwapTo:   foreign ? hostRules : null
                 ));
             }
         }
@@ -491,7 +492,7 @@
         };
         AttackerWeapons = GetAllWeapons(entry.Unit);
         AttackerStratagems = StratagemsFor(entry, "your");
-        AttackerAbilities = GetAbilities(entry.Unit);
+        AttackerAbilities = AbilitiesOf(entry);
         AttackerDetachmentRule = DetachmentRules.TryGetValue(entry.DetachmentName, out var adr) ? adr : null;
         CalcState.AttackerUnitKey = entry.Key;
         CalcState.WeaponName = null;
@@ -686,7 +687,7 @@
         LoadDefenderStats(entry);
 
         DefenderStratagems = StratagemsFor(entry, "opponent");
-        DefenderAbilities = GetAbilities(entry.Unit);
+        DefenderAbilities = AbilitiesOf(entry);
         DefenderDetachmentRule = DetachmentRules.TryGetValue(entry.DetachmentName, out var ddr) ? ddr : null;
 
         CalcState.DefenderUnitKey = entry.Key;
@@ -776,11 +777,11 @@
         LoadDefenderStats(oldAttacker);
 
         AttackerStratagems = SelectedAttacker != null ? StratagemsFor(SelectedAttacker, "your") : new();
-        AttackerAbilities = SelectedAttacker != null ? GetAbilities(SelectedAttacker.Unit) : new();
+        AttackerAbilities = SelectedAttacker != null ? AbilitiesOf(SelectedAttacker) : new();
         AttackerDetachmentRule = SelectedAttacker != null && DetachmentRules.TryGetValue(SelectedAttacker.DetachmentName, out var sadr) ? sadr : null;
 
         DefenderStratagems = SelectedDefender != null ? StratagemsFor(SelectedDefender, "opponent") : new();
-        DefenderAbilities = SelectedDefender != null ? GetAbilities(SelectedDefender.Unit) : new();
+        DefenderAbilities = SelectedDefender != null ? AbilitiesOf(SelectedDefender) : new();
         DefenderDetachmentRule = SelectedDefender != null && DetachmentRules.TryGetValue(SelectedDefender.DetachmentName, out var sddr) ? sddr : null;
 
         CalcState.AttackerFilter = AttackerPlayerFilter;
@@ -1151,6 +1152,12 @@
     private void CloseRuleModal() => SelectedRule = null;
 
     private List<Rule> GetAbilities(Selection unit) => RosterHelper.GetAbilities(unit, filterWeaponKeywords: true);
+
+    // A unit granted from another faction shows the owning army's army rule in place of its own.
+    private List<Rule> AbilitiesOf(UnitEntry e) =>
+        e.ArmyRuleSwapFrom is { } from && e.ArmyRuleSwapTo is { } to
+            ? ArmyRules.Swap(GetAbilities(e.Unit), from, to)
+            : GetAbilities(e.Unit);
 
     private List<string> GetKeywords(Selection unit) => RosterHelper.GetKeywords(unit);
 

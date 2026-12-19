@@ -52,6 +52,7 @@ public class AppDbContext : DbContext
             e.HasMany(o => o.Units).WithOne().HasForeignKey(u => u.OrderOfBattleId).OnDelete(DeleteBehavior.Cascade);
             e.Property(o => o.CustomTraits).HasJsonConversion();
             e.Property(o => o.RequisitionLog).HasJsonConversion();
+            e.Property(o => o.AvailableUnits).HasJsonConversion();
         });
 
         modelBuilder.Entity<BattleRecord>()

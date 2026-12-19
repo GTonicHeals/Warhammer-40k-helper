@@ -403,6 +403,61 @@ public class PostBattleTests : SqliteTestBase, IDisposable
         cut.FindAll("#pb-next").Should().BeEmpty();
     }
 
+    // ── Granted units from another roster ───────────────────────────────
+    private const string P1Roster = """
+        { "roster": { "forces": [ { "selections": [
+          { "name": "Breacher Team", "type": "unit", "number": 1, "costs": [ { "name": "pts", "value": 90 } ] } ] } ] } }
+        """;
+    private const string P3Roster = """
+        { "roster": { "forces": [ { "selections": [
+          { "name": "Intercessor Squad", "type": "unit", "number": 1, "costs": [ { "name": "pts", "value": 80 } ],
+            "selections": [ { "name": "Intercessor", "type": "model", "number": 5,
+              "profiles": [ { "typeName": "Unit", "name": "Intercessor", "characteristics": [ { "name": "W", "$text": "2" } ] } ] } ] } ] } ] } }
+        """;
+
+    private static void Foreign(OrderOfBattle a)
+    {
+        a.Units[0].DatasheetName = "Intercessor Squad";
+        a.Units[0].SourceRosterId = "p3";
+    }
+
+    // Steps 1-5 as in Walking_the_flow_completes_the_battle, stopping at the rank-ups.
+    private async Task<IRenderedComponent<PostBattle>> WalkToRankUpsAsync(string id)
+    {
+        var cut = _ctx.RenderComponent<PostBattle>(p => p.Add(x => x.Id, id));
+        cut.WaitForElement("#pb-next");
+        await Change(cut, "input[name='winner'][value='p1']", "p1");
+        await Next(cut);
+        await Change(cut, "input[data-destroyed='b1']", true);
+        await Next(cut);
+        await Next(cut);
+        await Change(cut, "input[data-tally='a1']", "3");
+        await Next(cut);
+        await Click(cut, "button[data-ooa-fail='b1']");
+        await Next(cut);
+        cut.Find("#pb-step").GetAttribute("data-step").Should().Be("6");
+        return cut;
+    }
+
+    [Fact]
+    public async Task Foreign_card_finds_its_datasheet_in_its_source_roster()
+    {
+        _web.WriteRosterFile("p1", P1Roster);
+        _web.WriteRosterFile("p3", P3Roster);
+        var cut = await WalkToRankUpsAsync(await SeedAsync(Foreign));
+
+        cut.FindComponent<HonourPicker>().Instance.RosterUnit!.Name.Should().Be("Intercessor Squad");
+    }
+
+    [Fact]
+    public async Task Foreign_card_with_a_missing_roster_does_not_throw()
+    {
+        _web.WriteRosterFile("p1", P1Roster);
+        var cut = await WalkToRankUpsAsync(await SeedAsync(Foreign));
+
+        cut.FindComponent<HonourPicker>().Instance.RosterUnit.Should().BeNull();
+    }
+
     // ── Damage step (attrition) ────────────────────────────────────────
     private static void Squad(OrderOfBattle a) { a.Units[0].ModelCount = 10; a.Units[0].WoundsPerModel = 2; }
 
