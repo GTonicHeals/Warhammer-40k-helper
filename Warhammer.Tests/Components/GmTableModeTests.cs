@@ -233,6 +233,40 @@ public class GmTableModeTests : IDisposable
     }
 
     [Fact]
+    public void Reveal_button_reveals_an_event_and_can_hide_it_again()
+    {
+        var c = CampaignWithDetails();
+        var cut = Render(c);
+        cut.Find(".map-node[data-node-id='e1']").Click();
+        var evt = c.MapNodes.OfType<CampaignEvent>().Single();
+
+        cut.Find("#gt-event-reveal").TextContent.Should().Contain("Reveal to players");
+        cut.Find("#gt-event-reveal").Click();
+
+        evt.IsEventRevealed.Should().BeTrue();
+        _saves.Should().Be(1);
+        cut.Find("#gt-side").TextContent.Should().Contain("Revealed");
+
+        cut.Find("#gt-event-reveal").TextContent.Should().Contain("Hide from players");
+        cut.Find("#gt-event-reveal").Click();
+
+        evt.IsEventRevealed.Should().BeFalse();
+        _saves.Should().Be(2);
+    }
+
+    [Fact]
+    public void Revealing_an_event_on_a_hidden_territory_warns_it_stays_off_the_war_room()
+    {
+        var c = CampaignWithDetails();
+        ((Territory)c.MapNodes[0]).IsPublic = false;
+        var cut = Render(c);
+        cut.Find(".map-node[data-node-id='e1']").Click();
+        cut.Find("#gt-event-reveal").Click();
+
+        cut.Find("#gt-side").TextContent.Should().Contain("Kroot Encampment is still hidden");
+    }
+
+    [Fact]
     public void Event_panel_shows_the_secret_text_and_where_it_is_attached()
     {
         var cut = Render(CampaignWithDetails());

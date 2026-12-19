@@ -439,6 +439,18 @@
                 {
                     <p class="gt-empty text-start p-0 m-0">Not attached to a territory.</p>
                 }
+                <div class="gt-actions">
+                    <button type="button" id="gt-event-reveal"
+                            class="btn @(evt.IsEventRevealed ? "btn-outline-secondary" : "btn-warning") wide"
+                            @onclick="() => ToggleEventRevealedAsync(evt)">
+                        @(evt.IsEventRevealed ? "Hide from players" : "Reveal to players")
+                    </button>
+                </div>
+                @* The War Room hides every Event on a hidden Territory, revealed or not. *@
+                @if (evt.IsEventRevealed && NodeById(evt.AttachedToNodeId ?? "") is Territory { IsPublic: false } hiddenHost)
+                {
+                    <p class="gt-empty text-start p-0 m-0">@hiddenHost.Name is still hidden, so players won't see this event until it is revealed.</p>
+                }
             }
             else
             {
@@ -679,6 +691,13 @@
         _peekNoteId = null;
         if (n.IsPublic) _revealNote = n;   // already public: just show it again
         else await RevealAsync(n);
+    }
+
+    // Only the GM reveals an Event: the War Room never does it on a player's click.
+    private async Task ToggleEventRevealedAsync(CampaignEvent evt)
+    {
+        evt.IsEventRevealed = !evt.IsEventRevealed;
+        await SaveAsync();
     }
 
     private async Task HideAsync(GmNote n)
