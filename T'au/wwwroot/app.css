@@ -78,6 +78,12 @@ html, body {
     overflow: hidden;
 }
 
+/* Bootstrap's .card resets text to its light-theme #212529; on our dark cards that is near-invisible. */
+.card.bg-dark {
+    --bs-card-color: var(--t-primary);
+    color: var(--t-primary);
+}
+
 a, .btn-link {
     color: var(--c-accent);
     transition: color var(--tr-fast);
