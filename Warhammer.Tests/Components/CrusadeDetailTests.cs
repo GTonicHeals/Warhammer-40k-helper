@@ -1,10 +1,12 @@
 using Bunit;
+using Bunit.TestDoubles;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Warhammer.Components.Pages.Crusade;
 using Warhammer.Models.Crusade;
 using Warhammer.Services;
+using Warhammer.Services.Auth;
 using Warhammer.Tests.TestInfrastructure;
 using TestContext = Bunit.TestContext;
 
@@ -117,7 +119,7 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
     public async Task Adding_a_unit_takes_its_size_from_the_roster()
     {
         _webRoot.WriteRosterFile("p1", RosterJson);
-        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1" });
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1", IsGmArmy = true });
         var cut = Render("A");
 
         await cut.Find(".add-unit-form button").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
@@ -129,6 +131,149 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
             NullLogger<CrusadeManagerService>.Instance).LoadAllCrusadesAsync()).Single();
         var card = order.Units.Single();
         (card.ModelCount, card.WoundsPerModel).Should().Be((1, 14));
+    }
+
+    // ── Granted units: the GM's buy list ───────────────────────────────
+    private const string P3Json = """
+        { "roster": { "forces": [ { "catalogueName": "Imperium - Adeptus Astartes - Space Marines", "selections": [
+          { "name": "Intercessor Squad", "type": "unit", "number": 1, "costs": [ { "name": "pts", "value": 80 } ],
+            "selections": [ { "name": "Intercessor", "type": "model", "number": 5,
+              "profiles": [ { "typeName": "Unit", "name": "Intercessor", "characteristics": [ { "name": "W", "$text": "2" } ] } ] } ] } ] } ] } }
+        """;
+
+    private static readonly Microsoft.AspNetCore.Components.Web.MouseEventArgs ClickArgs = new();
+
+    private void AsGm() => _ctx.AddTestAuthorization().SetAuthorized("gm").SetRoles(GmIdentity.Role);
+    private void AsGuest() => _ctx.AddTestAuthorization().SetNotAuthorized();
+
+    private async Task SeedGrantAsync(GrantedUnit grant, int limit = 1000, int used = 0)
+    {
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        _webRoot.WriteRosterFile("p3", P3Json);
+        var order = new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1", SupplyLimit = limit, AvailableUnits = { grant } };
+        if (used > 0) order.Units.Add(new CrusadeUnitCard { Id = "old", UnitName = "Old", TotalPoints = used });
+        await Crusades.SaveCrusadeAsync(order);
+    }
+
+    private static GrantedUnit Intercessors(string id = "g1") =>
+        new() { Id = id, RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80, Note = "Came over with Vey" };
+
+    [Fact]
+    public async Task Gm_grants_a_unit_from_another_roster()
+    {
+        AsGm();
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        _webRoot.WriteRosterFile("p2", RosterJson);
+        _webRoot.WriteRosterFile("p3", P3Json);
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1" });
+        var cut = Render("A");
+
+        await Click(cut, "#grant-open");
+        await cut.Find("#grant-roster").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = "p3" });
+        await Click(cut, "[data-grant-unit='Intercessor Squad']");
+        await cut.Find("#grant-note").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = "Came over with Vey" });
+        await Click(cut, "#grant-confirm");
+
+        var grant = (await OrderAsync("A")).AvailableUnits.Should().ContainSingle().Subject;
+        (grant.RosterId, grant.DatasheetName, grant.Points, grant.Note).Should().Be(("p3", "Intercessor Squad", 80, "Came over with Vey"));
+        cut.Find("#grant-panel").TextContent.Should().Contain("Intercessor Squad");
+    }
+
+    [Fact]
+    public async Task Guest_sees_grants_but_no_grant_controls()
+    {
+        AsGuest();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        cut.FindAll("#grant-panel").Should().BeEmpty();
+        cut.FindAll("#grant-open").Should().BeEmpty();
+        cut.FindAll("[data-remove-grant]").Should().BeEmpty();
+        await Click(cut, ".add-unit-form button");
+        var tile = cut.Find("[data-buy-grant='g1']");
+        tile.TextContent.Should().Contain("Intercessor Squad").And.Contain("Came over with Vey").And.Contain("Space Marines");
+        tile.HasAttribute("disabled").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Player_buys_a_grant()
+    {
+        AsGuest();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        await Click(cut, ".add-unit-form button");
+        await Click(cut, "[data-buy-grant='g1']");
+        await Click(cut, ".modal-footer .btn-warning");
+
+        var order = await OrderAsync("A");
+        order.AvailableUnits.Should().BeEmpty();
+        var card = order.Units.Should().ContainSingle().Subject;
+        (card.DatasheetName, card.SourceRosterId, card.TotalPoints, card.ModelCount).Should().Be(("Intercessor Squad", "p3", 80, 5));
+    }
+
+    [Fact]
+    public async Task Grant_over_supply_is_disabled()
+    {
+        AsGuest();
+        await SeedGrantAsync(Intercessors(), limit: 100, used: 50);
+        var cut = Render("A");
+
+        await Click(cut, ".add-unit-form button");
+
+        var tile = cut.Find("[data-buy-grant='g1']");
+        tile.HasAttribute("disabled").Should().BeTrue();
+        tile.TextContent.Should().Contain("+30 over");
+    }
+
+    [Fact]
+    public async Task Grant_with_missing_datasheet_is_disabled()
+    {
+        AsGuest();
+        await SeedGrantAsync(new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Ghost Squad", Points = 50 });
+        var cut = Render("A");
+
+        await Click(cut, ".add-unit-form button");
+
+        var tile = cut.Find("[data-buy-grant='g1']");
+        tile.HasAttribute("disabled").Should().BeTrue();
+        tile.TextContent.Should().Contain("Datasheet not found");
+    }
+
+    [Fact]
+    public async Task Empty_list_shows_the_message()
+    {
+        AsGuest();
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1" });
+        var cut = Render("A");
+
+        cut.Find(".grant-empty").TextContent.Trim()
+            .Should().Be("No units available. Your Game Master grants units as the campaign unfolds.");
+        cut.FindAll("[data-unit]").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Gm_removes_a_grant()
+    {
+        AsGm();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        await Click(cut, "[data-remove-grant='g1']");
+
+        (await OrderAsync("A")).AvailableUnits.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Gm_army_has_no_grant_panel()
+    {
+        AsGm();
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1", IsGmArmy = true });
+        var cut = Render("A");
+
+        cut.FindAll("#grant-panel").Should().BeEmpty();
     }
 
     // ── Buying Requisitions ────────────────────────────────────────────
