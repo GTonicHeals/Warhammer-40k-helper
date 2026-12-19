@@ -334,6 +334,9 @@ namespace Warhammer.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SourceRosterId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("TotalPoints")
                         .HasColumnType("INTEGER");
 
@@ -369,6 +372,10 @@ namespace Warhammer.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ArmyName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AvailableUnits")
                         .IsRequired()
                         .HasColumnType("TEXT");
 

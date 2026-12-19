@@ -20,6 +20,8 @@ public class CrusadeUnitCard
     public string UnitName { get; set; } = "";
     public string DatasheetName { get; set; } = "";
     public int TotalPoints { get; set; }
+    // Roster file the datasheet comes from when it is not the army's own (a granted unit); null = the army's roster.
+    public string? SourceRosterId { get; set; }
     public int Xp { get; set; }
     public int UnitsDestroyed { get; set; }
     public int BattlesPlayed { get; set; }

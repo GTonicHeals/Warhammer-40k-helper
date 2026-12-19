@@ -80,6 +80,23 @@ public class RosterLoadService
         }
     }
 
+    // Playable units of a roster by name (case-insensitive), cached per roster. Empty for a missing roster.
+    public async Task<IReadOnlyDictionary<string, Selection>> UnitsByNameAsync(string rosterId)
+    {
+        if (string.IsNullOrEmpty(rosterId)) return Empty;
+        if (_byName.TryGetValue(rosterId, out var hit)) return hit;
+        var map = GetPlayableUnits(await LoadRosterAsync(rosterId))
+            .Where(u => !string.IsNullOrEmpty(u.Name))
+            .DistinctBy(u => u.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(u => u.Name!, StringComparer.OrdinalIgnoreCase);
+        _byName[rosterId] = map;
+        return map;
+    }
+
+    private static readonly IReadOnlyDictionary<string, Selection> Empty =
+        new Dictionary<string, Selection>(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, Selection>> _byName = new();
+
     public static IEnumerable<Selection> GetPlayableUnits(RosterRoot? roster) =>
         roster?.Roster?.Forces?.FirstOrDefault()?.Selections?
             .Where(s => !IgnoredSelectionNames.Contains(s.Name))

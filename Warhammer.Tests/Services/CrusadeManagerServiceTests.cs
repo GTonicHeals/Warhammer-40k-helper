@@ -126,4 +126,21 @@ public class CrusadeManagerServiceTests : SqliteTestBase
         await svc.LoadAllCrusadesAsync();
         svc.GetCrusade(o.Id)!.ArmyName.Should().Be("A");
     }
+
+    [Fact]
+    public async Task Grants_and_source_roster_round_trip()
+    {
+        var o = new OrderOfBattle
+        {
+            ArmyName = "A", PlayerId = "p1",
+            AvailableUnits = { new GrantedUnit { RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80, Note = "Came over with Vey" } },
+            Units = { new CrusadeUnitCard { UnitName = "Intercessor Squad", SourceRosterId = "p3" } },
+        };
+        await Svc().SaveCrusadeAsync(o);
+
+        var loaded = (await Svc().LoadAllCrusadesAsync()).Single(x => x.Id == o.Id);
+        loaded.AvailableUnits.Should().ContainSingle();
+        loaded.AvailableUnits[0].Should().BeEquivalentTo(o.AvailableUnits[0]);
+        loaded.Units.Single().SourceRosterId.Should().Be("p3");
+    }
 }

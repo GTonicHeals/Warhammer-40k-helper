@@ -270,4 +270,25 @@ public class CampaignBookServiceTests : SqliteTestBase
         (await check.Nodes.OfType<Territory>().SingleAsync(n => n.CampaignId == run2.Id && n.Name == "Hydro-Dam"))
             .ControllingPlayerId.Should().Be("p2");
     }
+
+    [Fact]
+    public async Task Starting_a_run_keeps_grants_and_source_rosters()
+    {
+        var src = await SeedAsync();
+        await using (var ctx = CreateContext())
+        {
+            var gm = await ctx.OrdersOfBattle.Include(o => o.Units).SingleAsync(o => o.Id == "gm");
+            gm.AvailableUnits = [new GrantedUnit { RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80, Note = "Vey" }];
+            gm.Units.Single().SourceRosterId = "p3";
+            await ctx.SaveChangesAsync();
+        }
+        var id = await Book().ShelveAsync(src, "Arc I", "", ["gm"], false);
+
+        var run = await Book().StartRunAsync(id, "Run");
+
+        await using var check = CreateContext();
+        var army = await check.OrdersOfBattle.Include(o => o.Units).SingleAsync(o => o.CampaignId == run.Id);
+        army.AvailableUnits.Should().ContainSingle(g => g.RosterId == "p3" && g.DatasheetName == "Intercessor Squad" && g.Points == 80 && g.Note == "Vey");
+        army.Units.Single().SourceRosterId.Should().Be("p3");
+    }
 }
