@@ -940,15 +940,15 @@
     private async Task GrantAsync()
     {
         if (_crusade is null || DatasheetIn(_grantRoster, _grantUnit) is not { } unit) return;
-        GrantRules.Grant(_crusade, _grantRoster, unit, _grantNote, DateTime.UtcNow);
+        var (rosterId, note) = (_grantRoster, _grantNote);
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Grant(o, rosterId, unit, note, DateTime.UtcNow));
         CloseGrantPicker();
-        await SaveAsync();
     }
 
     private async Task RemoveGrantAsync(string grantId)
     {
-        if (_crusade is null || !GrantRules.Remove(_crusade, grantId)) return;
-        await SaveAsync();
+        if (_crusade is null) return;
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Remove(o, grantId));
     }
 
     // Picking a tile defaults the CHARACTER checkbox from the datasheet keywords.
@@ -961,11 +961,11 @@
     private async Task BuyGrantAsync()
     {
         if (_crusade?.AvailableUnits.FirstOrDefault(g => g.Id == _selectedGrantId) is not { } grant) return;
-        var (outcome, _) = GrantRules.Buy(_crusade, grant.Id, DatasheetOf(grant), _newUnitCharacter);
-        if (outcome != BuyOutcome.Bought) return;
+        var (datasheet, isCharacter) = (DatasheetOf(grant), _newUnitCharacter);
+        // Bought or not (the GM may have removed it meanwhile), the list now shows what is stored.
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Buy(o, grant.Id, datasheet, isCharacter));
         CloseAddUnitModal();
         _newUnitCharacter = false;
-        await SaveAsync();
     }
 
     private string _unitSearch = "";

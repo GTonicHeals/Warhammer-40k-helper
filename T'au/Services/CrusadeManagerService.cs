@@ -63,7 +63,12 @@ public class CrusadeManagerService(
         }
         else
         {
+            // The buy list is only changed through UpdateGrantsAsync: a page holding an older copy
+            // must not write back grants the GM has since added or removed.
+            var storedGrants = existing.AvailableUnits;
             ctx.Entry(existing).CurrentValues.SetValues(crusade);
+            existing.AvailableUnits = storedGrants;
+            crusade.AvailableUnits = storedGrants;
             ReconcileUnits(ctx, existing.Units, crusade.Units);
         }
 
@@ -72,6 +77,27 @@ public class CrusadeManagerService(
 
         _snapshot[crusade.Id] = crusade;
         OnCrusadesChanged?.Invoke();
+    }
+
+    // Applies a change to the buy list (grant, remove, buy) on the stored Order of Battle, not on a
+    // copy a page may have held since before someone else changed it, then refreshes that copy.
+    public async Task<T> UpdateGrantsAsync<T>(string orderId, Func<OrderOfBattle, T> change)
+    {
+        await using var ctx = await dbFactory.CreateDbContextAsync();
+        var stored = await ctx.OrdersOfBattle.Include(o => o.Units).SingleAsync(o => o.Id == orderId);
+        var result = change(stored);
+        stored.UpdatedUtc = DateTime.UtcNow;
+        await ctx.SaveChangesAsync();
+
+        if (_snapshot.TryGetValue(orderId, out var page))
+        {
+            page.AvailableUnits = stored.AvailableUnits;
+            var known = page.Units.Select(u => u.Id).ToHashSet();
+            page.Units.AddRange(stored.Units.Where(u => !known.Contains(u.Id)));
+            page.UpdatedUtc = stored.UpdatedUtc;
+        }
+        OnCrusadesChanged?.Invoke();
+        return result;
     }
 
     public async Task DeleteCrusadeAsync(string id)

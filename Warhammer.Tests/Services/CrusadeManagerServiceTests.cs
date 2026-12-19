@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Warhammer.Models.Crusade;
+using Warhammer.Services.Crusade;
 using Warhammer.Tests.TestInfrastructure;
 
 namespace Warhammer.Tests.Services;
@@ -143,4 +144,73 @@ public class CrusadeManagerServiceTests : SqliteTestBase
         loaded.AvailableUnits[0].Should().BeEquivalentTo(o.AvailableUnits[0]);
         loaded.Units.Single().SourceRosterId.Should().Be("p3");
     }
+
+    // The GM grants from another session while the player's page holds an older copy.
+    private async Task GrantDirectlyAsync(string orderId, GrantedUnit grant)
+    {
+        await using var ctx = CreateContext();
+        var row = await ctx.OrdersOfBattle.SingleAsync(o => o.Id == orderId);
+        row.AvailableUnits = [.. row.AvailableUnits, grant];
+        await ctx.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Saving_a_stale_copy_keeps_grants_made_elsewhere()
+    {
+        var player = Svc();
+        await player.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1" });
+        await player.LoadAllCrusadesAsync();
+        var stale = player.GetCrusade("A")!;
+        await GrantDirectlyAsync("A", new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80 });
+
+        stale.ArmyName = "Sept of Kethra";
+        await player.SaveCrusadeAsync(stale);
+
+        var reloaded = (await Svc().LoadAllCrusadesAsync()).Single();
+        reloaded.ArmyName.Should().Be("Sept of Kethra");
+        reloaded.AvailableUnits.Should().ContainSingle(g => g.Id == "g1");
+        stale.AvailableUnits.Should().ContainSingle(g => g.Id == "g1", "the page's copy picks up the stored grants");
+    }
+
+    [Fact]
+    public async Task Changing_grants_works_on_the_stored_order_not_the_stale_copy()
+    {
+        var player = Svc();
+        await player.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1",
+            AvailableUnits = { new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80 } } });
+        await player.LoadAllCrusadesAsync();
+        var page = player.GetCrusade("A")!;
+        await using (var ctx = CreateContext())
+        {
+            var row = await ctx.OrdersOfBattle.SingleAsync(o => o.Id == "A");
+            row.AvailableUnits = [new GrantedUnit { Id = "g2", RosterId = "p3", DatasheetName = "Captain", Points = 80 }];
+            await ctx.SaveChangesAsync();
+        }
+
+        var removed = await player.UpdateGrantsAsync("A", o => GrantRules.Remove(o, "g1"));
+
+        removed.Should().BeFalse("g1 was already gone from the stored order");
+        page.AvailableUnits.Select(g => g.Id).Should().Equal("g2");
+        (await Svc().LoadAllCrusadesAsync()).Single().AvailableUnits.Select(g => g.Id).Should().Equal("g2");
+    }
+
+    [Fact]
+    public async Task Buying_through_UpdateGrants_saves_the_card_and_shows_it_on_the_page()
+    {
+        var player = Svc();
+        await player.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1",
+            AvailableUnits = { new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Intercessor Squad", Points = 80 } } });
+        await player.LoadAllCrusadesAsync();
+        var page = player.GetCrusade("A")!;
+
+        var (outcome, card) = await player.UpdateGrantsAsync("A", o => GrantRules.Buy(o, "g1", new Warhammer.Models.Selection { Name = "Intercessor Squad" }));
+
+        outcome.Should().Be(BuyOutcome.Bought);
+        page.Units.Should().ContainSingle(u => u.Id == card!.Id);
+        page.AvailableUnits.Should().BeEmpty();
+        var stored = (await Svc().LoadAllCrusadesAsync()).Single();
+        stored.Units.Should().ContainSingle(u => u.SourceRosterId == "p3");
+        stored.AvailableUnits.Should().BeEmpty();
+    }
 }
+
