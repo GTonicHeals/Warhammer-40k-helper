@@ -310,6 +310,7 @@ else
     private GmNote? _selectedMapNote;
     private string? _confirmDeleteId;
     private string? _cardTerritoryId;
+    private int _loadGeneration;
 
     private IReadOnlyDictionary<string, OrderOfBattle> _orders = new Dictionary<string, OrderOfBattle>();
     private Expedition?    _expedition;
@@ -325,7 +326,10 @@ else
     private string  PartyName    => string.IsNullOrWhiteSpace(PartyFaction) ? "Player" : FactionArt.For(PartyFaction).Name;
     private int     TotalTerr    => _visibleTerritories.Count;
 
-    private Node? SelectedNode => _selectedNodeId is null ? null : _campaign?.MapNodes.FirstOrDefault(n => n.Id == _selectedNodeId);
+    // Checked on every render: a live reload can hide the selected node, and the TV must not keep showing it.
+    private Node? SelectedNode => _selectedNodeId is null || _campaign is null
+        ? null
+        : _campaign.MapNodes.FirstOrDefault(n => n.Id == _selectedNodeId && TerritoryReveal.IsVisible(n, _campaign.MapNodes));
 
     private Territory? CardTerritory => _cardTerritoryId is null
         ? null
@@ -345,14 +349,22 @@ else
 
     private async Task LoadAsync()
     {
+        // Reloads can overlap (two quick writes): only the newest one may assign, or an older,
+        // slower read could put back something the GM has since hidden.
+        var load = ++_loadGeneration;
         var campaign   = await CampaignSvc.LoadCampaignAsync();
         var orders     = (await CrusadeSvc.LoadAllCrusadesAsync()).ToDictionary(o => o.Id);
         var expedition = await ExpeditionSvc.GetAsync();
+        if (load != _loadGeneration) return;
 
         _campaign   = campaign;
         _orders     = orders;
         _expedition = expedition;
         _party      = expedition.PartyOrderId is { } pid && orders.TryGetValue(pid, out var o) && !o.IsGmArmy ? o : null;
+        // The pinned note is a copy from the old load: keep it only while it is still public and on the map.
+        _selectedMapNote = _selectedMapNote is null
+            ? null
+            : campaign.GmNotebook.FirstOrDefault(n => n.Id == _selectedMapNote.Id && n.IsPublic && n.X >= 0);
         RefreshStats();
     }
 

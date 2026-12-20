@@ -23,6 +23,7 @@ public class WarRoomTabletopTests : SqliteTestBase, IDisposable
     private readonly TestContext _ctx = new();
     private readonly CampaignChangeNotifier _notifier = new();
     private readonly IDbContextFactory<Warhammer.Data.AppDbContext> _factory;
+    private readonly HoldableFactory _crusadeFactory;
 
     public WarRoomTabletopTests()
     {
@@ -30,7 +31,8 @@ public class WarRoomTabletopTests : SqliteTestBase, IDisposable
         var campaigns = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
         _ctx.Services.AddSingleton(_notifier);
         _ctx.Services.AddSingleton(campaigns);
-        _ctx.Services.AddSingleton(new CrusadeManagerService(_factory, campaigns, NullLogger<CrusadeManagerService>.Instance));
+        _crusadeFactory = new HoldableFactory(_factory);
+        _ctx.Services.AddSingleton(new CrusadeManagerService(_crusadeFactory, campaigns, NullLogger<CrusadeManagerService>.Instance));
         _ctx.Services.AddSingleton(new ExpeditionService(_factory, campaigns, _notifier));
         _ctx.JSInterop.Mode = JSRuntimeMode.Loose;
     }
@@ -198,6 +200,119 @@ public class WarRoomTabletopTests : SqliteTestBase, IDisposable
         var gmTab = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
         var act = () => gmTab.RevealOwnerAsync("t1");
         await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Hiding_the_selected_territory_elsewhere_clears_the_side_panel()
+    {
+        await SeedAsync();
+        var cut = RenderPage();
+        await cut.Find(".map-node[data-node-id='t2']").ClickAsync(new MouseEventArgs());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("KROOT ENCAMPMENT");
+
+        // The GM hides it, rewrites its text and saves from another tab.
+        var gmTab = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
+        var campaign = await gmTab.LoadCampaignAsync();
+        var t2 = campaign.MapNodes.OfType<Territory>().Single(t => t.Id == "t2");
+        t2.IsPublic = false;
+        t2.Description = "The kroot are traitors";
+        await gmTab.SaveCampaignAsync(campaign);
+
+        cut.WaitForAssertion(() => cut.FindAll(".map-node[data-node-id='t2']").Should().BeEmpty());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("[ SELECT A NODE ]");
+        cut.Markup.Should().NotContain("The kroot are traitors").And.NotContain("Kroot Encampment");
+    }
+
+    [Fact]
+    public async Task Hiding_the_selected_event_elsewhere_clears_the_side_panel()
+    {
+        await SeedAsync();
+        var seeded = await Campaigns.LoadCampaignAsync();
+        seeded.MapNodes.Add(new CampaignEvent { Id = "e1", Name = "Ambush", IsEventRevealed = true, X = 0.4, Y = 0.4 });
+        await Campaigns.SaveCampaignAsync(seeded);
+        var cut = RenderPage();
+        await cut.Find(".map-node[data-node-id='e1']").ClickAsync(new MouseEventArgs());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("AMBUSH");
+
+        var gmTab = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
+        var campaign = await gmTab.LoadCampaignAsync();
+        var e1 = campaign.MapNodes.OfType<CampaignEvent>().Single();
+        e1.IsEventRevealed = false;
+        e1.SecretEventText = "Orks in the reeds";
+        await gmTab.SaveCampaignAsync(campaign);
+
+        cut.WaitForAssertion(() => cut.FindAll(".map-node[data-node-id='e1']").Should().BeEmpty());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("[ SELECT A NODE ]");
+        cut.Markup.Should().NotContain("Orks in the reeds");
+    }
+
+    [Fact]
+    public async Task Making_the_selected_note_private_elsewhere_clears_the_side_panel()
+    {
+        await SeedAsync();
+        var seeded = await Campaigns.LoadCampaignAsync();
+        seeded.GmNotebook.Add(new GmNote { Id = "n1", Title = "Landing Zone", Content = "Drop here", IsPublic = true, X = 0.3, Y = 0.3 });
+        await Campaigns.SaveCampaignAsync(seeded);
+        var cut = RenderPage();
+        await cut.Find(".map-note-pin[data-node-id='n1']").ClickAsync(new MouseEventArgs());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("LANDING ZONE");
+
+        var gmTab = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
+        var campaign = await gmTab.LoadCampaignAsync();
+        var note = campaign.GmNotebook.Single(n => n.Id == "n1");
+        note.IsPublic = false;
+        note.Content = "Actually a trap";
+        await gmTab.SaveCampaignAsync(campaign);
+
+        cut.WaitForAssertion(() => cut.FindAll(".map-note-pin[data-node-id='n1']").Should().BeEmpty());
+        cut.Find(".wr-side-col").TextContent.Should().Contain("[ SELECT A NODE ]");
+        cut.Markup.Should().NotContain("LANDING ZONE").And.NotContain("Drop here");
+    }
+
+    [Fact]
+    public async Task An_older_reload_finishing_last_does_not_bring_back_a_hidden_territory()
+    {
+        await SeedAsync();
+        var cut = RenderPage();
+        var gmTab = new CampaignManagerService(_factory, NullLogger<CampaignManagerService>.Instance, _notifier);
+
+        // Reload A reads the campaign with the vault revealed, then stalls before it can assign.
+        var holdA = _crusadeFactory.HoldNext();
+        var campaign = await gmTab.LoadCampaignAsync();
+        campaign.MapNodes.OfType<Territory>().Single(t => t.Id == "t3").IsPublic = true;
+        await gmTab.SaveCampaignAsync(campaign);
+
+        // Reload B reads the vault hidden again and finishes first.
+        campaign = await gmTab.LoadCampaignAsync();
+        campaign.MapNodes.OfType<Territory>().Single(t => t.Id == "t3").IsPublic = false;
+        await gmTab.SaveCampaignAsync(campaign);
+        cut.WaitForAssertion(() => cut.FindAll(".map-node[data-node-id='t3']").Should().BeEmpty());
+
+        // A finishes last with its stale read: it must not be applied.
+        holdA.SetResult();
+        await Task.Delay(50);
+        cut.Render();
+        cut.FindAll(".map-node[data-node-id='t3']").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Secret Vault");
+    }
+
+    // Lets a test hold the next CreateDbContextAsync call until it releases it.
+    private sealed class HoldableFactory(IDbContextFactory<Warhammer.Data.AppDbContext> inner)
+        : IDbContextFactory<Warhammer.Data.AppDbContext>
+    {
+        private TaskCompletionSource? _next;
+
+        public TaskCompletionSource HoldNext() =>
+            _next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Warhammer.Data.AppDbContext CreateDbContext() => inner.CreateDbContext();
+
+        public async Task<Warhammer.Data.AppDbContext> CreateDbContextAsync(CancellationToken ct = default)
+        {
+            var hold = Interlocked.Exchange(ref _next, null);
+            if (hold is not null) await hold.Task;
+            return inner.CreateDbContext();
+        }
     }
 
     public new void Dispose()
