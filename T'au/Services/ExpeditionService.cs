@@ -109,7 +109,16 @@ public class ExpeditionService(
             .Select(o => o.Id).Take(2).ToListAsync();
         var created = new Expedition { CampaignId = campaignId, PartyOrderId = players.Count == 1 ? players[0] : null };
         ctx.Expeditions.Add(created);
-        await ctx.SaveChangesAsync();
+        try
+        {
+            await ctx.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Another scope inserted the row first (TV and GM tab loading together): use theirs.
+            ctx.Entry(created).State = EntityState.Detached;
+            return await ctx.Expeditions.AsNoTracking().FirstAsync(e => e.CampaignId == campaignId);
+        }
         ctx.Entry(created).State = EntityState.Detached;
         return created;
     }

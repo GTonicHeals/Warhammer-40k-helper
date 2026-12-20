@@ -179,4 +179,14 @@ public class ExpeditionServiceTests : SqliteTestBase
         ExpeditionService.TokenUrl(new Expedition { TokenPresetId = "commander" }).Should().Be("img/tokens/commander.jpg");
         ExpeditionService.TokenUrl(new Expedition { TokenPresetId = "gone" }).Should().Be("img/tokens/crisis.jpg");
     }
+
+    [Fact]
+    public async Task Concurrent_first_loads_all_succeed_and_leave_one_row()
+    {
+        await SeedAsync(("a1", false));
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => CreateService().GetAsync()));
+        results.Should().OnlyContain(e => e.PartyOrderId == "a1");
+        await using var ctx = CreateContext();
+        (await ctx.Expeditions.CountAsync()).Should().Be(1);
+    }
 }
