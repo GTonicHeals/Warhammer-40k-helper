@@ -134,15 +134,30 @@ public class CampaignBookService(
         foreach (var p in campaign.Players) p.CampaignId = 0;
 
         var now = DateTime.UtcNow;
+        var armyIds = new Dictionary<string, string>();
         foreach (var army in armies)
         {
-            army.Id = Guid.NewGuid().ToString();
+            var newId = Guid.NewGuid().ToString();
+            armyIds[army.Id] = newId;
+            army.Id = newId;
             army.CreatedUtc = army.UpdatedUtc = now;
             foreach (var u in army.Units)
             {
                 u.Id = Guid.NewGuid().ToString();
                 u.OrderOfBattleId = army.Id;
             }
+        }
+        // Holders follow their army into the copy; a holder whose army was dropped is cleared.
+        // What the player had been shown never carries over (and no Expedition row is copied).
+        foreach (var t in campaign.MapNodes.OfType<Territory>())
+        {
+            if (t.ControllingOrderId is { } oldArmy)
+            {
+                if (armyIds.TryGetValue(oldArmy, out var newArmy)) t.ControllingOrderId = newArmy;
+                else { t.ControllingOrderId = null; t.ControllingPlayerId = null; }
+            }
+            t.OwnerKnown = false;
+            t.KnownControllingPlayerId = t.KnownControllingOrderId = null;
         }
         return (campaign, armies);
     }
@@ -158,7 +173,7 @@ public class CampaignBookService(
         foreach (var n in campaign.MapNodes)
         {
             if (n is CampaignEvent ev) ev.IsEventRevealed = false;
-            if (clearTerritoryControl && n is Territory t) t.ControllingPlayerId = null;
+            if (clearTerritoryControl && n is Territory t) { t.ControllingPlayerId = null; t.ControllingOrderId = null; }
         }
         foreach (var note in campaign.GmNotebook)
         {
