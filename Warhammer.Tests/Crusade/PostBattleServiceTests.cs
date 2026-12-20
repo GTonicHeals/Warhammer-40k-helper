@@ -597,4 +597,33 @@ public class PostBattleServiceTests : SqliteTestBase
         (await T1Async()).ControllingOrderId.Should().BeNull();
         (await Expedition().GetAsync()).PartyTerritoryId.Should().BeNull();
     }
+
+    [Fact]
+    public async Task Party_capture_reveals_the_party_as_the_holder()
+    {
+        var id = await SeedAsync();
+        await Expedition().SetPartyArmyAsync("A");
+
+        await SvcWithParty().CompleteAsync(id);
+
+        var t = await T1Async();
+        t.OwnerKnown.Should().BeTrue("the player saw the capture");
+        t.KnownControllingPlayerId.Should().Be("p1");
+        t.KnownControllingOrderId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Amending_the_territory_to_a_party_capture_reveals_the_party_as_the_holder()
+    {
+        var id = await SeedAsync((b, _) => b.CapturedTerritoryId = null);
+        await Expedition().SetPartyArmyAsync("A");
+        await SvcWithParty().CompleteAsync(id);
+        (await T1Async()).OwnerKnown.Should().BeFalse();
+
+        await SvcWithParty().AmendAsync(id, Amend("t1"));
+
+        var t = await T1Async();
+        t.OwnerKnown.Should().BeTrue();
+        t.KnownControllingPlayerId.Should().Be("p1");
+    }
 }

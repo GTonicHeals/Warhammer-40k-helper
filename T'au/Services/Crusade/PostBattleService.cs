@@ -72,10 +72,11 @@ public class PostBattleService(
         battle.Status = BattleStatus.Completed;
         await campaigns.SaveCampaignAsync(campaign);
 
+        // The player sees every capture: whoever won, the new holder is what the player knows.
         if (capturedId is not null && winnerOrder is not null)
         {
-            if (winnerOrder.IsGmArmy) await campaigns.RevealOwnerAsync(capturedId);
-            else if (expedition is not null && (await expedition.GetAsync()).PartyOrderId == winnerOrder.Id)
+            await campaigns.RevealOwnerAsync(capturedId);
+            if (!winnerOrder.IsGmArmy && expedition is not null && (await expedition.GetAsync()).PartyOrderId == winnerOrder.Id)
                 await expedition.MovePartyAsync(capturedId);
         }
         logger.LogInformation("Completed Battle {Id}", battle.Id);
@@ -161,7 +162,7 @@ public class PostBattleService(
 
         foreach (var order in changedOrders) await crusades.SaveCrusadeAsync(order);
         await campaigns.SaveCampaignAsync(campaign);
-        if (captured is not null && amendWinner is { IsGmArmy: true }) await campaigns.RevealOwnerAsync(captured.Id);
+        if (captured is not null) await campaigns.RevealOwnerAsync(captured.Id);
         logger.LogInformation("Amended Battle {Id}", battle.Id);
     }
 
