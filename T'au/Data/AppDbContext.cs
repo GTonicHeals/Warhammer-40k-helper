@@ -18,6 +18,7 @@ public class AppDbContext : DbContext
     public DbSet<BattleRecord>   BattleRecords   => Set<BattleRecord>();
     public DbSet<OrderOfBattle>   OrdersOfBattle   => Set<OrderOfBattle>();
     public DbSet<CrusadeUnitCard> CrusadeUnitCards => Set<CrusadeUnitCard>();
+    public DbSet<Expedition>      Expeditions      => Set<Expedition>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -53,6 +54,13 @@ public class AppDbContext : DbContext
             e.Property(o => o.CustomTraits).HasJsonConversion();
             e.Property(o => o.RequisitionLog).HasJsonConversion();
             e.Property(o => o.AvailableUnits).HasJsonConversion();
+        });
+
+        // One Expedition (the party) per campaign.
+        modelBuilder.Entity<Expedition>(e =>
+        {
+            e.HasKey(x => x.CampaignId);
+            e.HasOne<Campaign>().WithOne().HasForeignKey<Expedition>(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<BattleRecord>()

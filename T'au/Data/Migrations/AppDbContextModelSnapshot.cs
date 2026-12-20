@@ -188,6 +188,29 @@ namespace Warhammer.Data.Migrations
                     b.ToTable("CampaignPlayers");
                 });
 
+            modelBuilder.Entity("Warhammer.Models.Campaign.Expedition", b =>
+                {
+                    b.Property<int>("CampaignId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PartyOrderId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PartyTerritoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenImage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TokenPresetId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("CampaignId");
+
+                    b.ToTable("Expeditions");
+                });
+
             modelBuilder.Entity("Warhammer.Models.Campaign.GmNote", b =>
                 {
                     b.Property<string>("Id")
@@ -449,8 +472,20 @@ namespace Warhammer.Data.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ControllingOrderId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ControllingPlayerId")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("KnownControllingOrderId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KnownControllingPlayerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("OwnerKnown")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("TerrainType")
                         .HasColumnType("INTEGER");
@@ -481,6 +516,15 @@ namespace Warhammer.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Campaign");
+                });
+
+            modelBuilder.Entity("Warhammer.Models.Campaign.Expedition", b =>
+                {
+                    b.HasOne("Warhammer.Models.Campaign.Campaign", null)
+                        .WithOne()
+                        .HasForeignKey("Warhammer.Models.Campaign.Expedition", "CampaignId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Warhammer.Models.Campaign.GmNote", b =>
