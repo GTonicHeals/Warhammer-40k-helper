@@ -38,6 +38,7 @@ builder.Services.AddScoped<CrusadeLocalStorageImporter>();
 builder.Services.AddScoped<Warhammer.Services.Crusade.PostBattleService>();
 builder.Services.AddSingleton<CampaignChangeNotifier>();
 builder.Services.AddScoped<CampaignManagerService>();
+builder.Services.AddScoped<ExpeditionService>();
 builder.Services.AddScoped<CampaignBookService>();
 builder.Services.AddScoped<GmNoteSeeder>();
 builder.Services.AddScoped<NodeSeeder>();
