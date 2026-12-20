@@ -84,6 +84,15 @@ _Avoid_: upgrade, purchase (alone)
 The score of a Crusade Card's accumulated upgrades: plus one per Battle Honour (two if Titanic, more for relic tiers), minus one per Battle Scar. Derived, never typed.
 _Avoid_: CP (that is Command Points at the table)
 
+**Party**:
+The player's force on the Campaign Map, shown as one token.
+
+**Expedition**:
+The party's state: its army, its position and its token (later, the journey).
+
+**Revealed owner**:
+What the player was last shown about who holds a Territory. Only the Game Master reveals it.
+
 **Game Master**:
 The one person who operates the app and edits every Order of Battle and the Campaign Map. There is no per-player login.
 _Avoid_: admin, owner, host

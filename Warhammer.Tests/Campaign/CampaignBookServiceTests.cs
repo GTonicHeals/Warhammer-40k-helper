@@ -131,6 +131,70 @@ public class CampaignBookServiceTests : SqliteTestBase
         entry.Campaign.MapNodes.OfType<Territory>().Should().OnlyContain(t => t.ControllingPlayerId == null);
     }
 
+    private async Task SetHoldersAsync(int src)
+    {
+        await using var ctx = CreateContext();
+        var t1 = (Territory)await ctx.Set<Node>().SingleAsync(n => n.CampaignId == src && n.Id == "t1");
+        var t2 = (Territory)await ctx.Set<Node>().SingleAsync(n => n.CampaignId == src && n.Id == "t2");
+        t1.ControllingOrderId = "gm"; t1.ControllingPlayerId = "p2";
+        t2.ControllingOrderId = "pl"; t2.ControllingPlayerId = "p1";
+        foreach (var t in new[] { t1, t2 })
+        {
+            t.OwnerKnown = true; t.KnownControllingPlayerId = "p1"; t.KnownControllingOrderId = "pl";
+        }
+        ctx.Expeditions.Add(new Expedition { CampaignId = src, PartyOrderId = "pl", PartyTerritoryId = "t1" });
+        await ctx.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Copy_remaps_the_holder_to_the_kept_army()
+    {
+        var src = await SeedAsync();
+        await SetHoldersAsync(src);
+        var entry = await ShelveAndLoadAsync(src);
+
+        var t = entry.Campaign.MapNodes.OfType<Territory>().Single(x => x.Name == "Gallow's Ford");
+        t.ControllingOrderId.Should().Be(entry.Armies.Single().Id).And.NotBe("gm");
+        t.ControllingPlayerId.Should().Be("p2");
+    }
+
+    [Fact]
+    public async Task Copy_clears_a_holder_whose_army_is_not_kept()
+    {
+        var src = await SeedAsync();
+        await SetHoldersAsync(src);
+        var entry = await ShelveAndLoadAsync(src);
+
+        var t = entry.Campaign.MapNodes.OfType<Territory>().Single(x => x.Name == "Hydro-Dam");
+        t.ControllingOrderId.Should().BeNull();
+        t.ControllingPlayerId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Copy_resets_revealed_owners_and_has_no_expedition()
+    {
+        var src = await SeedAsync();
+        await SetHoldersAsync(src);
+        var entry = await ShelveAndLoadAsync(src);
+
+        entry.Campaign.MapNodes.OfType<Territory>().Should().OnlyContain(t =>
+            !t.OwnerKnown && t.KnownControllingPlayerId == null && t.KnownControllingOrderId == null);
+        await using var ctx = CreateContext();
+        (await ctx.Expeditions.AnyAsync(e => e.CampaignId == entry.Campaign.Id)).Should().BeFalse();
+        (await ctx.Expeditions.AnyAsync(e => e.CampaignId == src)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Clearing_territory_control_also_clears_the_holder_army()
+    {
+        var src = await SeedAsync();
+        await SetHoldersAsync(src);
+        var entry = await ShelveAndLoadAsync(src, clear: true);
+
+        entry.Campaign.MapNodes.OfType<Territory>().Should()
+            .OnlyContain(t => t.ControllingPlayerId == null && t.ControllingOrderId == null);
+    }
+
     [Fact]
     public async Task Shelving_leaves_the_source_untouched()
     {

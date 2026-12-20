@@ -16,8 +16,14 @@ public class WarRoomTests : SqliteTestBase, IDisposable
 
     public WarRoomTests()
     {
-        var factory = CreateFactory();
-        _ctx.Services.AddSingleton(new CampaignManagerService(factory, NullLogger<CampaignManagerService>.Instance));
+        var factory  = CreateFactory();
+        var notifier = new CampaignChangeNotifier();
+        var campaigns = new CampaignManagerService(factory, NullLogger<CampaignManagerService>.Instance, notifier);
+        _ctx.Services.AddSingleton(notifier);
+        _ctx.Services.AddSingleton(campaigns);
+        _ctx.Services.AddSingleton(new CrusadeManagerService(factory, campaigns, NullLogger<CrusadeManagerService>.Instance));
+        _ctx.Services.AddSingleton(new ExpeditionService(factory, campaigns, notifier));
+        _ctx.JSInterop.Mode = JSRuntimeMode.Loose;
     }
 
     private CampaignManagerService Campaigns => _ctx.Services.GetRequiredService<CampaignManagerService>();
@@ -105,7 +111,8 @@ public class WarRoomTests : SqliteTestBase, IDisposable
         cut.FindAll(".map-edge").Should().BeEmpty();
         await cut.Find(".map-node[data-node-id='t1']").ClickAsync(new MouseEventArgs());
         cut.Markup.Should().NotContain("Secret Vault");
-        cut.Find(".wr-strip-p1").GetAttribute("style").Should().Contain("width:100%");
+        // No party army and nothing revealed: the one visible territory counts as Unknown.
+        cut.Find(".wr-strip-unknown").GetAttribute("style").Should().Contain("width:100%");
     }
 
     [Fact]

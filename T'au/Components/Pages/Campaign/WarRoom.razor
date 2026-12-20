@@ -1,8 +1,14 @@
 @page "/war-room"
 @rendermode InteractiveServer
 @using Warhammer.Models.Campaign
+@using Warhammer.Models.Crusade
 @using Warhammer.Services
+@implements IDisposable
 @inject CampaignManagerService CampaignSvc
+@inject CrusadeManagerService CrusadeSvc
+@inject ExpeditionService ExpeditionSvc
+@inject CampaignChangeNotifier Notifier
+@inject ILogger<WarRoom> Logger
 
 <PageTitle>War Room</PageTitle>
 
@@ -30,30 +36,27 @@ else
                 <span class="wr-hud-sep">//</span>
                 <span class="wr-campaign-name">@(_campaign.CampaignName is { Length: > 0 } n ? n.ToUpperInvariant() : "UNNAMED CAMPAIGN")</span>
             </div>
+            @* Counts read what the player knows (the revealed snapshot), never the live holder. *@
             <div class="wr-hud-right">
-                @if (_p1 is not null)
-                {
-                    <span class="wr-terr-pill wr-pill-p1">
-                        <i class="bi bi-flag-fill me-1"></i>@_p1.Name.ToUpperInvariant() <strong>@_p1Terr</strong>
-                    </span>
-                }
-                <span class="wr-terr-pill wr-pill-neutral">NEUTRAL <strong>@_neuTerr</strong></span>
-                @if (_p2 is not null)
-                {
-                    <span class="wr-terr-pill wr-pill-p2">
-                        <i class="bi bi-flag-fill me-1"></i>@_p2.Name.ToUpperInvariant() <strong>@_p2Terr</strong>
-                    </span>
-                }
+                <span class="wr-terr-pill wr-pill-party" id="wr-pill-party" style="--c:@PartyColour">
+                    <i class="bi bi-flag-fill me-1"></i>@PartyName.ToUpperInvariant() <strong>@_tally.Party</strong>
+                </span>
+                <span class="wr-terr-pill wr-pill-gm" id="wr-pill-gm" style="--c:@GmColour">
+                    <i class="bi bi-flag-fill me-1"></i>GM <strong>@_tally.Gm</strong>
+                </span>
+                <span class="wr-terr-pill wr-pill-neutral" id="wr-pill-nobody">NOBODY <strong>@_tally.Nobody</strong></span>
+                <span class="wr-terr-pill wr-pill-unknown" id="wr-pill-unknown">UNKNOWN <strong>@_tally.Unknown</strong></span>
             </div>
         </div>
 
         <!-- Territory control strip — full width -->
-        @if (_totalTerr > 0)
+        @if (TotalTerr > 0)
         {
             <div class="wr-control-strip">
-                @if (_p1Terr > 0)   { <div class="wr-strip-p1"      style="width:@(_p1Terr  * 100.0 / _totalTerr)%"></div> }
-                @if (_neuTerr > 0)  { <div class="wr-strip-neutral"  style="width:@(_neuTerr * 100.0 / _totalTerr)%"></div> }
-                @if (_p2Terr > 0)   { <div class="wr-strip-p2"       style="width:@(_p2Terr  * 100.0 / _totalTerr)%"></div> }
+                @if (_tally.Party > 0)   { <div class="wr-strip-party"   style="width:@Pct(_tally.Party)%;background:@PartyColour"></div> }
+                @if (_tally.Gm > 0)      { <div class="wr-strip-gm"      style="width:@Pct(_tally.Gm)%;background:@GmColour"></div> }
+                @if (_tally.Nobody > 0)  { <div class="wr-strip-neutral" style="width:@Pct(_tally.Nobody)%"></div> }
+                @if (_tally.Unknown > 0) { <div class="wr-strip-unknown" style="width:@Pct(_tally.Unknown)%"></div> }
             </div>
         }
 
@@ -72,6 +75,9 @@ else
                                      IsReadOnly="true"
                                      Surface="WorldSurfaceSettings.From(_campaign)"
                                      AllowPan="true"
+                                     Faces="_faces"
+                                     PartyNodeId="@(_party is null ? null : _expedition?.PartyTerritoryId)"
+                                     PartyTokenUrl="@(_party is null || _expedition is null ? null : ExpeditionService.TokenUrl(_expedition))"
                                      OnNodeSelected="HandleNodeSelected" />
                     }
                     else
@@ -102,30 +108,15 @@ else
                                 </div>
                             }
                         }
-                        else if (_selectedNode is Territory selectedTerritory)
+                        else if (SelectedNode is Territory selectedTerritory)
                         {
-                            var ctrlClass = selectedTerritory.ControllingPlayerId switch
-                            {
-                                "p1" => "wr-text-p1",
-                                "p2" => "wr-text-p2",
-                                _    => "wr-text-neutral"
-                            };
-                            var ctrlName = selectedTerritory.ControllingPlayerId switch
-                            {
-                                "p1" => _p1?.Name ?? "Player 1",
-                                "p2" => _p2?.Name ?? "Player 2",
-                                _    => "Neutral"
-                            };
-                            var links = selectedTerritory.ConnectedNodeIds
-                                .Select(id => _campaign!.MapNodes.FirstOrDefault(n => n.Id == id))
-                                .Where(n => n is not null && TerritoryReveal.IsVisible(n, _campaign!.MapNodes))
-                                .Select(n => n!.Name)
-                                .ToList();
+                            var ctrlName = OwnerLabelOf(selectedTerritory);
+                            var links    = VisibleLinkNames(selectedTerritory);
 
                             <div class="wr-intel-name">@selectedTerritory.Name.ToUpperInvariant()</div>
                             <div class="wr-intel-row">
                                 <span class="wr-intel-label">CONTROLLER</span>
-                                <span class="@ctrlClass wr-intel-val fw-bold">@ctrlName.ToUpperInvariant()</span>
+                                <span class="wr-text-neutral wr-intel-val fw-bold">@ctrlName.ToUpperInvariant()</span>
                             </div>
                             <div class="wr-intel-row">
                                 <span class="wr-intel-label">TERRAIN</span>
@@ -155,7 +146,7 @@ else
                                 </div>
                             }
                         }
-                        else if (_selectedNode is CampaignEvent selectedEvent)
+                        else if (SelectedNode is CampaignEvent selectedEvent)
                         {
                             var attachedName = selectedEvent.AttachedToNodeId is not null
                                 ? _campaign!.MapNodes.FirstOrDefault(n => n.Id == selectedEvent.AttachedToNodeId)?.Name
@@ -209,7 +200,7 @@ else
                                 <div class="wr-standing-stats">
                                     <span class="wr-stat"><span class="wr-stat-l">VP</span><span class="wr-stat-v">@player.VictoryPoints</span></span>
                                     <span class="wr-stat"><span class="wr-stat-l">CP</span><span class="wr-stat-v">@player.CampaignPoints</span></span>
-                                    <span class="wr-stat"><span class="wr-stat-l">TERR</span><span class="wr-stat-v">@terr</span></span>
+                                    <span class="wr-stat"><span class="wr-stat-l">TERR</span><span class="wr-stat-v" id="@($"wr-terr-{player.Id}")">@terr</span></span>
                                     <span class="wr-stat"><span class="wr-stat-l text-success">W</span><span class="wr-stat-v text-success">@player.Wins</span></span>
                                     <span class="wr-stat"><span class="wr-stat-l text-danger">L</span><span class="wr-stat-v text-danger">@player.Losses</span></span>
                                 </div>
@@ -293,50 +284,156 @@ else
 
             </div>
         </div>
+
+        @if (CardTerritory is { } cardTerritory)
+        {
+            var seen = SeenOf(cardTerritory);
+            // Unknown: no look at all, so nothing of the live holder (colour, art credit, army) can leak.
+            <FactionCard Territory="cardTerritory"
+                         Seen="seen"
+                         Look="@(seen.Kind == SeenOwnerKind.Unknown ? null : PlayerView.LookOf(seen, _orders, PartyFaction))"
+                         OwnerLabel="@OwnerLabelOf(cardTerritory)"
+                         LinkNames="VisibleLinkNames(cardTerritory)"
+                         PartyHere="@(_party is not null && _expedition?.PartyTerritoryId == cardTerritory.Id)"
+                         OnClose="() => _cardTerritoryId = null" />
+        }
     </div>
 }
 
 @code {
+    private const string GmColour = "#b8322a";
+
     private Campaign? _campaign;
     private bool _loaded;
-    private Node?   _selectedNode;
+    private bool _disposed;
+    private string? _selectedNodeId;
     private GmNote? _selectedMapNote;
     private string? _confirmDeleteId;
+    private string? _cardTerritoryId;
+    private int _loadGeneration;
 
-    private CampaignPlayer? _p1;
-    private CampaignPlayer? _p2;
-    private int _p1Terr, _p2Terr, _neuTerr, _totalTerr;
+    private IReadOnlyDictionary<string, OrderOfBattle> _orders = new Dictionary<string, OrderOfBattle>();
+    private Expedition?    _expedition;
+    private OrderOfBattle? _party;
+    private List<Territory> _visibleTerritories = new();
+    private Dictionary<string, NodeFace> _faces = new();
+    private OwnerTally _tally = new(0, 0, 0, 0);
     private Dictionary<string, int> _terrByPid = new();
+
+    private string? PartySeat    => string.IsNullOrEmpty(_party?.PlayerId) ? null : _party.PlayerId;
+    private string? PartyFaction => _party?.Faction;
+    private string  PartyColour  => FactionArt.For(PartyFaction).Colour;
+    private string  PartyName    => string.IsNullOrWhiteSpace(PartyFaction) ? "Player" : FactionArt.For(PartyFaction).Name;
+    private int     TotalTerr    => _visibleTerritories.Count;
+
+    // Checked on every render: a live reload can hide the selected node, and the TV must not keep showing it.
+    private Node? SelectedNode => _selectedNodeId is null || _campaign is null
+        ? null
+        : _campaign.MapNodes.FirstOrDefault(n => n.Id == _selectedNodeId && TerritoryReveal.IsVisible(n, _campaign.MapNodes));
+
+    private Territory? CardTerritory => _cardTerritoryId is null
+        ? null
+        : _visibleTerritories.FirstOrDefault(t => t.Id == _cardTerritoryId);
+
+    private string Pct(int count) => (count * 100.0 / TotalTerr).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    protected override void OnInitialized() => Notifier.Changed += OnCampaignChanged;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender || _loaded) return;
-        _loaded   = true;
-        _campaign = await CampaignSvc.LoadCampaignAsync();
-        RefreshStats();
+        _loaded = true;
+        await LoadAsync();
         StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        // Reloads can overlap (two quick writes): only the newest one may assign, or an older,
+        // slower read could put back something the GM has since hidden.
+        var load = ++_loadGeneration;
+        var campaign   = await CampaignSvc.LoadCampaignAsync();
+        var orders     = (await CrusadeSvc.LoadAllCrusadesAsync()).ToDictionary(o => o.Id);
+        var expedition = await ExpeditionSvc.GetAsync();
+        if (load != _loadGeneration) return;
+
+        _campaign   = campaign;
+        _orders     = orders;
+        _expedition = expedition;
+        _party      = expedition.PartyOrderId is { } pid && orders.TryGetValue(pid, out var o) && !o.IsGmArmy ? o : null;
+        // The pinned note is a copy from the old load: keep it only while it is still public and on the map.
+        _selectedMapNote = _selectedMapNote is null
+            ? null
+            : campaign.GmNotebook.FirstOrDefault(n => n.Id == _selectedMapNote.Id && n.IsPublic && n.X >= 0);
+        RefreshStats();
     }
 
     private void RefreshStats()
     {
         if (_campaign is null) return;
-        _p1 = _campaign.Players.FirstOrDefault(p => p.Id == "p1");
-        _p2 = _campaign.Players.FirstOrDefault(p => p.Id == "p2");
 
         // Only revealed Territories count: a total that includes hidden ones would hint at them.
-        var territories = _campaign.MapNodes.OfType<Territory>().Where(t => t.IsPublic).ToList();
-        _terrByPid.Clear();
-        foreach (var territory in territories)
-        {
-            var pid = territory.ControllingPlayerId;
-            if (!string.IsNullOrEmpty(pid))
-                _terrByPid[pid] = _terrByPid.GetValueOrDefault(pid) + 1;
-        }
+        _visibleTerritories = _campaign.MapNodes.OfType<Territory>()
+            .Where(t => TerritoryReveal.IsVisible(t, _campaign.MapNodes)).ToList();
 
-        _p1Terr    = _terrByPid.GetValueOrDefault("p1");
-        _p2Terr    = _terrByPid.GetValueOrDefault("p2");
-        _neuTerr   = territories.Count - _terrByPid.Values.Sum();
-        _totalTerr = territories.Count;
+        _faces = _visibleTerritories.ToDictionary(
+            t => t.Id,
+            t => PlayerView.FaceOf(SeenOf(t), _orders, PartyFaction, _campaign.Players));
+        _tally = PlayerView.Tally(_visibleTerritories, PartySeat);
+
+        _terrByPid = new Dictionary<string, int>();
+        foreach (var territory in _visibleTerritories)
+        {
+            var seat = PlayerView.SeenSeat(SeenOf(territory), _orders, PartySeat);
+            if (!string.IsNullOrEmpty(seat))
+                _terrByPid[seat] = _terrByPid.GetValueOrDefault(seat) + 1;
+        }
+    }
+
+    private SeenOwner SeenOf(Territory t) => PlayerView.OwnerSeen(t, PartySeat);
+
+    private string OwnerLabelOf(Territory t) =>
+        PlayerView.OwnerLabel(SeenOf(t), _orders, PartyFaction, _campaign?.Players ?? new List<CampaignPlayer>());
+
+    // Only visible neighbours: naming a hidden one would give it away.
+    private List<string> VisibleLinkNames(Territory t) =>
+        t.ConnectedNodeIds
+            .Select(id => _campaign!.MapNodes.FirstOrDefault(n => n.Id == id))
+            .Where(n => n is not null && TerritoryReveal.IsVisible(n, _campaign!.MapNodes))
+            .Select(n => n!.Name)
+            .ToList();
+
+    // The notifier fires synchronously on the writer's thread (often another circuit): check the
+    // campaign, hop onto this circuit, and never throw back into the writer.
+    private void OnCampaignChanged(int campaignId)
+    {
+        if (_disposed || _campaign is null || _campaign.Id != campaignId) return;
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                if (_disposed) return;
+                try
+                {
+                    await LoadAsync();
+                    if (!_disposed) StateHasChanged();
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "War Room could not reload campaign {CampaignId} after a change", campaignId);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "War Room could not schedule a reload of campaign {CampaignId}", campaignId);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Notifier.Changed -= OnCampaignChanged;
     }
 
     private async Task DeleteBattleAsync(string battleId)
@@ -347,13 +444,14 @@ else
         _campaign?.BattleHistory.RemoveAll(b => b.Id == battleId);
     }
 
-    // Selecting only shows what is already public. Events stay hidden until the GM reveals them:
-    // a click from a player must never reveal anything.
+    // Selecting only shows what is already public. Events stay hidden until the GM reveals them, and
+    // the faction card shows only the revealed owner: a click from a player must never reveal anything.
     private void HandleNodeSelected(string nodeId)
     {
-        _selectedNode    = _campaign?.MapNodes.FirstOrDefault(n => n.Id == nodeId);
-        _selectedMapNote = _selectedNode is null
+        _selectedNodeId  = _campaign?.MapNodes.Any(n => n.Id == nodeId) == true ? nodeId : null;
+        _selectedMapNote = _selectedNodeId is null
             ? _campaign?.GmNotebook.FirstOrDefault(n => n.IsPublic && n.X >= 0 && n.Id == nodeId)
             : null;
+        _cardTerritoryId = _visibleTerritories.Any(t => t.Id == nodeId) ? nodeId : null;
     }
 }

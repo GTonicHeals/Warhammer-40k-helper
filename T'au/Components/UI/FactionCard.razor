@@ -1,0 +1,90 @@
+@using Warhammer.Models.Campaign
+@using Warhammer.Helpers
+
+@* Faction art card for a territory the player clicked. Shows only what the player knows:
+   the owner comes from the revealed snapshot (Seen), never the live holder. Opening it reveals nothing. *@
+<div class="fc-overlay" id="fc-overlay" @onclick="OnClose">
+    <div class="fc-card" role="dialog" aria-modal="true" aria-label="@Territory.Name" tabindex="-1" @ref="_card"
+         style="border-color: @Colour;" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
+        @if (NoIntel)
+        {
+            <div class="fc-art unknown"><h2>@Territory.Name: controller unknown</h2></div>
+        }
+        else if (!string.IsNullOrWhiteSpace(Look?.CardUrl))
+        {
+            <div class="fc-art" style="background-image: linear-gradient(to top, rgba(8,7,5,.85), rgba(8,7,5,.1)), url('@Look!.CardUrl');">
+                <h2>@Territory.Name</h2>
+                <p>Held by @OwnerLabel</p>
+            </div>
+        }
+        else
+        {
+            <div class="fc-art plain"><h2>@Territory.Name</h2><p>Held by @OwnerLabel</p></div>
+        }
+        <dl class="fc-rows">
+            <dt>Controller</dt><dd>@(NoIntel ? "No intel" : Or(OwnerLabel))</dd>
+            <dt>Terrain</dt><dd>@TerrainHelpers.Label(Territory.TerrainType)</dd>
+            <dt>Sitrep</dt><dd>@Or(Territory.Description)</dd>
+            <dt>Buff</dt><dd>@Or(Territory.BuffEffect)</dd>
+            <dt>Links</dt><dd>@(LinkNames.Count == 0 ? "No intel" : string.Join(", ", LinkNames))</dd>
+            @if (PartyHere)
+            {
+                <dt>Party</dt><dd>The party is here</dd>
+            }
+        </dl>
+        <div class="fc-foot">
+            @if (!string.IsNullOrWhiteSpace(Look?.Credit))
+            {
+                <span class="fc-credit">@Look!.Credit</span>
+            }
+            <button type="button" class="btn btn-dark ms-auto" id="fc-close" @onclick="OnClose">Close</button>
+        </div>
+    </div>
+</div>
+
+<style>
+    .fc-overlay { position: fixed; inset: 0; z-index: 1060; background: rgba(8,7,5,.8); display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+    .fc-card { background: #e9e1cc; color: #1c1a15; border: 4px solid #8a8270; border-radius: 3px; max-width: 560px; width: 100%; max-height: 100%; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,.6); outline: none; font-family: var(--ds-font-body); }
+    .fc-art { min-height: 200px; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 20px; color: #fff; background: #3a3629 center / cover no-repeat; }
+    .fc-art.unknown { background: repeating-linear-gradient(45deg, #2b2820, #2b2820 12px, #38342a 12px, #38342a 24px); }
+    .fc-art h2 { font: 700 clamp(26px, 4vw, 40px)/1 'Barlow Condensed', var(--ds-font-display), sans-serif; text-transform: uppercase; margin: 0; }
+    .fc-art p { margin: 4px 0 0; font-size: 17px; }
+    .fc-rows { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; padding: 18px 20px; }
+    .fc-rows dt { font: 600 14px 'Barlow Condensed', var(--ds-font-display), sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #5b5543; }
+    .fc-rows dd { margin: 0; font-size: 17px; }
+    .fc-foot { display: flex; align-items: center; gap: 12px; padding: 0 20px 18px; }
+    .fc-credit { font-size: 12px; color: #5b5543; }
+    .fc-foot .btn { min-height: 44px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public Territory Territory { get; set; } = default!;
+    [Parameter, EditorRequired] public SeenOwner Seen { get; set; } = new(SeenOwnerKind.Unknown);
+    [Parameter] public FactionLook? Look { get; set; }
+    [Parameter] public string OwnerLabel { get; set; } = "No intel";
+    [Parameter] public IReadOnlyList<string> LinkNames { get; set; } = Array.Empty<string>();
+    [Parameter] public bool PartyHere { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _card;
+
+    private string Colour => Look?.Colour ?? FactionArt.Neutral.Colour;
+
+    /// <summary>A seat with no army set is shown as unknown: it could be an enemy, a neutral or an ally.</summary>
+    private bool NoIntel => Seen.Kind is SeenOwnerKind.Unknown or SeenOwnerKind.Seat;
+
+    private static string Or(string? s) => string.IsNullOrWhiteSpace(s) ? "No intel" : s;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try { await _card.FocusAsync(); } catch { /* not attached */ }
+        }
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await OnClose.InvokeAsync();
+    }
+}

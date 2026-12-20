@@ -1,9 +1,13 @@
 @page "/campaign-editor"
 @rendermode InteractiveServer
 @using Warhammer.Models.Campaign
+@using Warhammer.Models.Crusade
 @using Warhammer.Services
 
 @inject CampaignManagerService CampaignSvc
+@inject CrusadeManagerService CrusadeSvc
+@inject ExpeditionService ExpeditionSvc
+@inject ILogger<CampaignEditor> Logger
 
 @if (!_isGm)
 {
@@ -93,7 +97,13 @@ else
 
         @if (_playMode)
         {
-            <GmTableMode Campaign="_campaign" OnNotesChanged="HandleGmNotesChanged" />
+            <GmTableMode @ref="_table" Campaign="_campaign" OnNotesChanged="HandleGmNotesChanged"
+                         Expedition="_expedition" Orders="_orders"
+                         OnRevealOwner="HandleRevealOwnerAsync"
+                         OnMoveParty="HandleMovePartyAsync"
+                         OnPartyArmyChanged="HandlePartyArmyChangedAsync"
+                         OnTokenPreset="HandleTokenPresetAsync"
+                         OnTokenImage="HandleTokenImageAsync" />
         }
         else
         {
@@ -298,14 +308,24 @@ else
                                 <div class="mb-2">
                                     <label class="form-label small text-warning mb-1">Controller</label>
                                     <select id="ce-controller" class="form-select form-select-sm bg-dark text-white border-secondary"
-                                            value="@(territory.ControllingPlayerId ?? "")"
+                                            value="@ControllerValue(territory)"
                                             @onchange="e => SetController(territory, e.Value?.ToString())">
-                                        <option value="">— Neutral —</option>
+                                        <option value="">— Nobody —</option>
                                         @foreach (var player in _campaign.Players)
                                         {
                                             <option value="@player.Id">@player.Name (@player.Id.ToUpper())</option>
                                         }
+                                        @foreach (var army in _gmArmies)
+                                        {
+                                            <option value="order:@army.Id">@army.ArmyName — @army.Faction (GM)</option>
+                                        }
                                     </select>
+                                    @if (ArmyNotSet(territory))
+                                    {
+                                        <div id="ce-army-not-set" class="small text-warning mt-1">
+                                            <i class="bi bi-exclamation-triangle me-1"></i>Army not set — pick which GM army holds this territory.
+                                        </div>
+                                    }
                                 </div>
 
                                 @if (otherNodes.Any())
@@ -538,6 +558,9 @@ else
         if (!firstRender || _loaded || !_isGm) return;
         _loaded   = true;
         _campaign = await CampaignSvc.LoadCampaignAsync();
+        _orders   = (await CrusadeSvc.LoadAllCrusadesAsync()).ToList();
+        _gmArmies = _orders.Where(o => o.IsGmArmy).ToList();
+        _expedition = await ExpeditionSvc.GetAsync();
 
         // Auto-place legacy nodes that have no coordinates yet
         int idx = 0;
@@ -665,9 +688,30 @@ else
         MarkDirty();
     }
 
+    private List<OrderOfBattle> _orders   = new();
+    private List<OrderOfBattle> _gmArmies = new();
+    private Expedition? _expedition;
+
+    private static string ControllerValue(Territory t) =>
+        t.ControllingOrderId is { } oid ? $"order:{oid}" : t.ControllingPlayerId ?? "";
+
+    private bool ArmyNotSet(Territory t) => TerritoryHolder.ArmyNotSet(t, _gmArmies);
+
     private void SetController(Territory territory, string? value)
     {
-        territory.ControllingPlayerId = string.IsNullOrEmpty(value) ? null : value;
+        if (value is not null && value.StartsWith("order:"))
+        {
+            var id    = value["order:".Length..];
+            var order = _gmArmies.FirstOrDefault(a => a.Id == id);
+            if (order is null) return;
+            territory.ControllingOrderId  = order.Id;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(order.PlayerId) ? null : order.PlayerId;
+        }
+        else
+        {
+            territory.ControllingOrderId  = null;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(value) ? null : value;
+        }
         MarkDirty();
     }
 
@@ -716,6 +760,97 @@ else
         {
             _showSavedToast = false;
             StateHasChanged();
+        }
+    }
+
+    // ── GM table mode: party and revealed owners ────────────────────────
+    // Each is a targeted write. The in-memory campaign gets the same change, so the next whole
+    // save (or the next render) does not carry the old value. A write the DB refuses is reported
+    // to the GM with a toast: Play does not save Prep edits, so a territory added or revealed in
+    // Prep since the last Save is not in the DB yet.
+    private const string SavePrepFirst = "Save your Prep changes first";
+    private const string CouldNotSave  = "Couldn't save that — try again";
+
+    private GmTableMode? _table;
+
+    private void TableToast(string text) => _table?.ShowMessage(text);
+
+    private async Task HandleRevealOwnerAsync(string territoryId)
+    {
+        if (_campaign is null) return;
+        try
+        {
+            if (!await CampaignSvc.RevealOwnerAsync(territoryId))
+            {
+                TableToast(SavePrepFirst);
+                return;
+            }
+            if (_campaign.MapNodes.OfType<Territory>().FirstOrDefault(t => t.Id == territoryId) is { } t)
+            {
+                // Unsaved Prep edits to the holder are not in the DB: copy the holder the reveal stored.
+                var stored = (await CampaignSvc.LoadCampaignAsync()).MapNodes.OfType<Territory>()
+                    .FirstOrDefault(x => x.Id == territoryId);
+                t.OwnerKnown              = true;
+                t.KnownControllingPlayerId = stored?.KnownControllingPlayerId;
+                t.KnownControllingOrderId  = stored?.KnownControllingOrderId;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Revealing the owner of territory {TerritoryId} failed", territoryId);
+            TableToast(CouldNotSave);
+        }
+    }
+
+    private async Task HandleMovePartyAsync((string TerritoryId, bool Reveal) move)
+    {
+        if (_campaign is null) return;
+        // False: hidden in the DB though public here (an unsaved Prep reveal). Throws (refused) for a
+        // territory not saved yet. Either way nothing moves.
+        await ExpeditionWriteAsync(async () =>
+        {
+            if (!await ExpeditionSvc.MovePartyAsync(move.TerritoryId, move.Reveal)) return false;
+            if (move.Reveal && _campaign.MapNodes.OfType<Territory>().FirstOrDefault(t => t.Id == move.TerritoryId) is { } t)
+                t.IsPublic = true;
+            return true;
+        }, refused: SavePrepFirst);
+    }
+
+    private Task HandlePartyArmyChangedAsync(string? orderId) =>
+        ExpeditionWriteAsync(() => Done(ExpeditionSvc.SetPartyArmyAsync(orderId)), refused: "That army can't be the party");
+    private Task HandleTokenPresetAsync(string presetId) =>
+        ExpeditionWriteAsync(() => Done(ExpeditionSvc.SetTokenPresetAsync(presetId)), refused: CouldNotSave);
+    private Task HandleTokenImageAsync(string dataUrl) =>
+        ExpeditionWriteAsync(() => Done(ExpeditionSvc.SetTokenImageAsync(dataUrl)), refused: "That picture can't be used as a token");
+
+    private static async Task<bool> Done(Task write) { await write; return true; }
+
+    // The service refuses bad input (InvalidOperationException: a GM army as the party, a non-image
+    // upload, an unsaved territory) and keeps what was there. No exception may reach the circuit.
+    private async Task ExpeditionWriteAsync(Func<Task<bool>> write, string refused)
+    {
+        try
+        {
+            if (!await write()) TableToast(SavePrepFirst);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Logger.LogInformation(ex, "Table mode write refused");
+            TableToast(refused);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Table mode write failed");
+            TableToast(CouldNotSave);
+        }
+
+        try
+        {
+            _expedition = await ExpeditionSvc.GetAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reloading the expedition after a table mode write failed");
         }
     }
 

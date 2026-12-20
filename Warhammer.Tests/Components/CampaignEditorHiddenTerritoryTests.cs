@@ -20,7 +20,10 @@ public class CampaignEditorHiddenTerritoryTests : SqliteTestBase, IDisposable
     {
         _ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         _ctx.AddTestAuthorization().SetAuthorized("gm").SetRoles(GmIdentity.Role);
-        _ctx.Services.AddSingleton(new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance));
+        var campaignSvc = new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
+        _ctx.Services.AddSingleton(campaignSvc);
+        _ctx.Services.AddSingleton(new CrusadeManagerService(CreateFactory(), campaignSvc, NullLogger<CrusadeManagerService>.Instance));
+        _ctx.Services.AddSingleton(new ExpeditionService(CreateFactory(), campaignSvc));
     }
 
     private CampaignManagerService Fresh() => new(CreateFactory(), NullLogger<CampaignManagerService>.Instance);

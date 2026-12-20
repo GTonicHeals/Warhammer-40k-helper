@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Warhammer.Models.Campaign;
 using Warhammer.Models.Crusade;
+using Warhammer.Services;
 using Warhammer.Services.Crusade;
 using Warhammer.Tests.TestInfrastructure;
 
@@ -14,6 +15,8 @@ public class PostBattleServiceTests : SqliteTestBase
     private CampaignManagerService Campaigns() => new(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
     private CrusadeManagerService Crusades() => new(CreateFactory(), Campaigns(), NullLogger<CrusadeManagerService>.Instance);
     private PostBattleService Svc() => new(Campaigns(), Crusades(), NullLogger<PostBattleService>.Instance);
+    private ExpeditionService Expedition() => new(CreateFactory(), Campaigns());
+    private PostBattleService SvcWithParty() => new(Campaigns(), Crusades(), NullLogger<PostBattleService>.Instance, Expedition());
 
     // Seeds the scenario from the plan and returns the battle id. `tweak` edits the battle before saving.
     private async Task<string> SeedAsync(Action<BattleRecord, OrderOfBattle>? tweak = null)
@@ -503,5 +506,124 @@ public class PostBattleServiceTests : SqliteTestBase
         (await RevealedAsync()).Values.Should().AllBeEquivalentTo(false);
         var a1 = await A1Async();
         (a1.ModelsLost, a1.WoundsLost).Should().Be((0, 0));
+    }
+
+    // ── Captures set the holder and move the party ─────────────────────
+
+    private async Task MakeBAGmArmyAsync()
+    {
+        var b = (await Crusades().LoadAllCrusadesAsync()).Single(o => o.Id == "B");
+        b.IsGmArmy = true;
+        await Crusades().SaveCrusadeAsync(b);
+    }
+
+    private async Task<Territory> T1Async() =>
+        (await Campaigns().LoadCampaignAsync()).MapNodes.OfType<Territory>().Single(t => t.Id == "t1");
+
+    [Fact]
+    public async Task Gm_capture_sets_the_gm_army_as_holder_and_reveals_it()
+    {
+        var id = await SeedAsync((b, _) => b.WinnerPlayerId = "p2");
+        await MakeBAGmArmyAsync();
+        await Expedition().SetPartyArmyAsync("A");
+
+        await SvcWithParty().CompleteAsync(id);
+
+        var t = await T1Async();
+        t.ControllingPlayerId.Should().Be("p2");
+        t.ControllingOrderId.Should().Be("B");
+        t.OwnerKnown.Should().BeTrue();
+        t.KnownControllingOrderId.Should().Be("B");
+        (await Expedition().GetAsync()).PartyTerritoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Party_capture_clears_the_army_and_moves_the_party_there()
+    {
+        var id = await SeedAsync();
+        await Expedition().SetPartyArmyAsync("A");
+        var campaign = await Campaigns().LoadCampaignAsync();
+        campaign.MapNodes.OfType<Territory>().Single(t => t.Id == "t1").ControllingOrderId = "B";
+        await Campaigns().SaveCampaignAsync(campaign);
+
+        await SvcWithParty().CompleteAsync(id);
+
+        var t = await T1Async();
+        t.ControllingPlayerId.Should().Be("p1");
+        t.ControllingOrderId.Should().BeNull();
+        (await Expedition().GetAsync()).PartyTerritoryId.Should().Be("t1");
+    }
+
+    [Fact]
+    public async Task Non_party_player_capture_does_not_move_the_party()
+    {
+        var id = await SeedAsync((b, _) => b.WinnerPlayerId = "p2");
+        await Expedition().SetPartyArmyAsync("A");
+
+        await SvcWithParty().CompleteAsync(id);
+
+        (await T1Async()).ControllingPlayerId.Should().Be("p2");
+        (await Expedition().GetAsync()).PartyTerritoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Amending_the_territory_to_a_gm_capture_reveals_it_but_does_not_move_the_party()
+    {
+        var id = await SeedAsync((b, _) => { b.WinnerPlayerId = "p2"; b.CapturedTerritoryId = null; });
+        await MakeBAGmArmyAsync();
+        await Expedition().SetPartyArmyAsync("A");
+        await SvcWithParty().CompleteAsync(id);
+
+        await SvcWithParty().AmendAsync(id, Amend("t1"));
+
+        var t = await T1Async();
+        t.ControllingOrderId.Should().Be("B");
+        t.OwnerKnown.Should().BeTrue();
+        (await Expedition().GetAsync()).PartyTerritoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Amending_the_territory_to_a_party_capture_clears_a_stale_gm_army()
+    {
+        var id = await SeedAsync((b, _) => b.CapturedTerritoryId = null);
+        await Expedition().SetPartyArmyAsync("A");
+        await SvcWithParty().CompleteAsync(id);
+        var campaign = await Campaigns().LoadCampaignAsync();
+        campaign.MapNodes.OfType<Territory>().Single(t => t.Id == "t1").ControllingOrderId = "B";
+        await Campaigns().SaveCampaignAsync(campaign);
+
+        await SvcWithParty().AmendAsync(id, Amend("t1"));
+
+        (await T1Async()).ControllingOrderId.Should().BeNull();
+        (await Expedition().GetAsync()).PartyTerritoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Party_capture_reveals_the_party_as_the_holder()
+    {
+        var id = await SeedAsync();
+        await Expedition().SetPartyArmyAsync("A");
+
+        await SvcWithParty().CompleteAsync(id);
+
+        var t = await T1Async();
+        t.OwnerKnown.Should().BeTrue("the player saw the capture");
+        t.KnownControllingPlayerId.Should().Be("p1");
+        t.KnownControllingOrderId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Amending_the_territory_to_a_party_capture_reveals_the_party_as_the_holder()
+    {
+        var id = await SeedAsync((b, _) => b.CapturedTerritoryId = null);
+        await Expedition().SetPartyArmyAsync("A");
+        await SvcWithParty().CompleteAsync(id);
+        (await T1Async()).OwnerKnown.Should().BeFalse();
+
+        await SvcWithParty().AmendAsync(id, Amend("t1"));
+
+        var t = await T1Async();
+        t.OwnerKnown.Should().BeTrue();
+        t.KnownControllingPlayerId.Should().Be("p1");
     }
 }

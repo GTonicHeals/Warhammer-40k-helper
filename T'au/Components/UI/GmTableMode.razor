@@ -1,6 +1,8 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @using Warhammer.Models.Campaign
+@using Warhammer.Models.Crusade
+@using Warhammer.Services
 @using Warhammer.Helpers
 
 @* GM Table Mode: finding notes fast during a session. Left: search, tags, Session / All / Inbox.
@@ -79,6 +81,8 @@
                          MapNotes="Campaign.GmNotebook.Where(n => n.X >= 0).ToList()"
                          Surface="WorldSurfaceSettings.From(Campaign)"
                          AllowPan="true"
+                         PartyNodeId="@(PartyArmy is null ? null : Expedition?.PartyTerritoryId)"
+                         PartyTokenUrl="@(PartyArmy is null || Expedition is null ? null : ExpeditionService.TokenUrl(Expedition))"
                          OnNodeSelected="HandleMapSelected" />
             <p class="gt-hint">Tap a location to see its notes. Drag to pan, scroll to zoom.</p>
         </section>
@@ -107,6 +111,7 @@
                         <li>Press <kbd>/</kbd> to search everything, GM-only text included.</li>
                         <li>Press <kbd>N</kbd> to jot a note. It lands in the Inbox.</li>
                     </ul>
+                    @PartyBlock()
                 </div>
             }
         </aside>
@@ -266,6 +271,16 @@
     .gt-stats span { font-size: 12px; color: var(--gt-muted); }
     .gt-tips { padding-left: 18px; margin: 14px 0 0; color: var(--gt-muted); }
     .gt-tips li { margin: 6px 0; }
+    .gt-badge.stale { border-color: #d0584b; color: #d0584b; }
+    .gt-badge.here { border-color: var(--gt-gold); color: var(--gt-gold); }
+    .gt-prompt { color: var(--gt-gold); font-size: 14px; margin: 12px 0 0; }
+    .gt-tokens { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .gt-token { width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--gt-line); background: var(--gt-panel-2) center / cover no-repeat; padding: 0; }
+    .gt-token[aria-pressed=true] { border-color: var(--gt-gold); box-shadow: 0 0 0 2px var(--gt-gold); }
+    .gt-upload { margin-top: 10px; font-size: 13px; color: var(--gt-muted); }
+    .gt-upload input { display: block; margin-top: 4px; color: var(--gt-text); font-size: 13px; }
+    .gt-warn { margin-top: 14px; border: 1px dashed var(--gt-gold); border-radius: 6px; padding: 10px 12px; }
+    .gt-warn p { margin: 0 0 8px; color: var(--gt-gold); font-size: 14px; }
 
     .gt-overlay { position: fixed; inset: 0; z-index: 1060; background: rgba(8,7,5,.8); display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
     .gt-reveal-card { background: var(--ds-card); color: var(--ds-ink); border-radius: 3px; max-width: 760px; width: 100%; max-height: 100%; overflow-y: auto; padding: 28px 32px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
@@ -298,6 +313,23 @@
     [Parameter, EditorRequired] public Campaign Campaign { get; set; } = default!;
     // Raised after every note change; the page autosaves the campaign.
     [Parameter] public EventCallback OnNotesChanged { get; set; }
+
+    // The party. Still DB-free: the page does every write and passes the result back in.
+    [Parameter] public Expedition? Expedition { get; set; }
+    [Parameter] public IReadOnlyList<OrderOfBattle> Orders { get; set; } = [];
+    [Parameter] public EventCallback<string> OnRevealOwner { get; set; }
+    [Parameter] public EventCallback<(string TerritoryId, bool Reveal)> OnMoveParty { get; set; }
+    [Parameter] public EventCallback<string?> OnPartyArmyChanged { get; set; }
+    [Parameter] public EventCallback<string> OnTokenPreset { get; set; }
+    [Parameter] public EventCallback<string> OnTokenImage { get; set; }
+
+    private IReadOnlyDictionary<string, OrderOfBattle> _ordersById = new Dictionary<string, OrderOfBattle>();
+
+    // Only a player army can be the party; a dangling or GM army id counts as "not set".
+    private OrderOfBattle? PartyArmy =>
+        Expedition?.PartyOrderId is { } id && _ordersById.TryGetValue(id, out var o) && !o.IsGmArmy ? o : null;
+    private string? PartySeat => string.IsNullOrEmpty(PartyArmy?.PlayerId) ? null : PartyArmy.PlayerId;
+    private string? PartyFaction => PartyArmy?.Faction;
 
     private ElementReference _searchRef;
     private ElementReference _captureRef;
@@ -333,7 +365,11 @@
     private GmNote? PeekNote => _peekNoteId is null ? null : Campaign.GmNotebook.FirstOrDefault(n => n.Id == _peekNoteId);
     private Node? NodeById(string id) => Campaign.MapNodes.FirstOrDefault(n => n.Id == id);
 
-    protected override void OnParametersSet() => _tagCounts = GmNoteQuery.TagCounts(Campaign.GmNotebook);
+    protected override void OnParametersSet()
+    {
+        _tagCounts  = GmNoteQuery.TagCounts(Campaign.GmNotebook);
+        _ordersById = Orders.GroupBy(o => o.Id).ToDictionary(g => g.Key, g => g.First());
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -412,6 +448,10 @@
                     <span class="gt-badge @(ev.IsEventRevealed ? "public" : "")">@(ev.IsEventRevealed ? "Revealed" : "Not revealed")</span>
                 }
             </div>
+            @if (node is Territory partyTer)
+            {
+                @PartyControls(partyTer)
+            }
             @if (!string.IsNullOrWhiteSpace(node.Description))
             {
                 <p class="gt-summary">@node.Description</p>
@@ -598,6 +638,101 @@
         </div>
     };
 
+    // What the player knows of this territory, and the GM's moves for it. Nothing here until the
+    // party army is picked: without it "the party" and "the player's intel" mean nothing.
+    private RenderFragment PartyControls(Territory t) => __builder =>
+    {
+        if (PartyArmy is null)
+        {
+            <p class="gt-prompt">Pick the party's army (Nothing selected → Party) to reveal owners and move the party.</p>
+            return;
+        }
+        var seen      = PlayerView.OwnerSeen(t, PartySeat);
+        var partyHeld = PlayerView.ActualOwner(t, PartySeat).Kind == SeenOwnerKind.Party;
+        var partyHere = Expedition?.PartyTerritoryId == t.Id;
+        <div class="gt-badges mt-2">
+            <span class="gt-badge" id="gt-owner-seen">Player sees: @PlayerView.OwnerLabel(seen, _ordersById, PartyFaction, Campaign.Players)</span>
+            @* Never revealed is "No intel", not out of date: IsOutOfDate alone is true for those too. *@
+            @if (t.OwnerKnown && PlayerView.IsOutOfDate(t, PartySeat))
+            {
+                <span class="gt-badge stale" id="gt-owner-stale">Player's intel is out of date</span>
+            }
+            @if (partyHere)
+            {
+                <span class="gt-badge here" id="gt-party-here">The party is here</span>
+            }
+        </div>
+        <div class="gt-actions">
+            @if (!partyHeld)
+            {
+                <button type="button" class="btn btn-outline-warning" id="gt-reveal-owner"
+                        @onclick="() => OnRevealOwner.InvokeAsync(t.Id)">Reveal owner</button>
+            }
+            @if (!partyHere)
+            {
+                if (t.IsPublic)
+                {
+                    <button type="button" class="btn btn-warning" id="gt-move-party"
+                            @onclick="() => OnMoveParty.InvokeAsync((t.Id, false))">Move party here</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-warning" id="gt-reveal-move"
+                            @onclick="() => OnMoveParty.InvokeAsync((t.Id, true))">Reveal and move</button>
+                }
+            }
+        </div>
+    };
+
+    // Nothing selected: which army is the party, its token, and territories whose holder is unclear.
+    private RenderFragment PartyBlock() => __builder =>
+    {
+        var party = PartyArmy;
+        var notSet = Campaign.MapNodes.OfType<Territory>().Where(t => TerritoryHolder.ArmyNotSet(t, Orders)).ToList();
+        <div class="gt-sec">Party</div>
+        <div class="gt-field mt-0">
+            <label for="gt-party-army">Party army</label>
+            <select id="gt-party-army" value="@(party?.Id ?? "")"
+                    @onchange="e => OnPartyArmyChanged.InvokeAsync(string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString())">
+                <option value="">— pick the party's army —</option>
+                @foreach (var o in Orders.Where(o => !o.IsGmArmy))
+                {
+                    <option value="@o.Id">@o.ArmyName (@o.Faction)</option>
+                }
+            </select>
+        </div>
+        @if (party is not null)
+        {
+            var presets = TokenPresets.ForFaction(party.Faction);
+            @if (presets.Count > 0)
+            {
+                <div class="gt-tokens" role="group" aria-label="Party token">
+                    @foreach (var p in presets)
+                    {
+                        var on = Expedition is { TokenImage: null } && Expedition.TokenPresetId == p.Id;
+                        <button type="button" class="gt-token" data-token="@p.Id" title="@p.Name" aria-label="@p.Name"
+                                aria-pressed="@(on ? "true" : "false")" style="background-image:url('@p.Url')"
+                                @onclick="() => OnTokenPreset.InvokeAsync(p.Id)"></button>
+                    }
+                </div>
+            }
+            <label class="gt-upload">Or upload a picture
+                <InputFile id="gt-token-upload" accept="image/*" OnChange="UploadTokenAsync" />
+            </label>
+        }
+        else
+        {
+            <p class="gt-prompt">Pick the party's army to place its token and reveal owners.</p>
+        }
+        @if (notSet.Count > 0)
+        {
+            <div class="gt-warn" id="gt-army-not-set">
+                <p><i class="bi bi-exclamation-triangle me-1"></i>Army not set — pick which GM army holds these in Prep:</p>
+                <div class="gt-links">@foreach (var t in notSet) { @NodeLink(t) }</div>
+            </div>
+        }
+    };
+
     // A button that jumps the side panel to another location or event.
     private RenderFragment NodeLink(Node x) => __builder =>
     {
@@ -745,6 +880,9 @@
         await SaveAsync();
     }
 
+    // For the parent page: a write it made for this view failed and the GM should know.
+    public void ShowMessage(string text) => ShowToast(text);
+
     private async void ShowToast(string text, bool keepUndo = false)
     {
         if (!keepUndo) _undoNote = null;
@@ -756,6 +894,44 @@
         _toast = null;
         _undoNote = null;
         await InvokeAsync(StateHasChanged);
+    }
+
+    // ── Party token ─────────────────────────────────────────────────────
+    // The browser shrinks the picture to 256×256 JPEG first, so the data URL stays small.
+    // The format must stay image/jpeg: ExpeditionService accepts only a base64 JPEG data URL.
+    // Virtual so tests can stand in for the browser's resize, which needs a real InputFile.
+    protected virtual async Task<IBrowserFile> ShrinkTokenAsync(IBrowserFile file, string format) =>
+        await file.RequestImageFileAsync(format, 256, 256);
+
+    // Only the read is guarded: a failure in the parent's write is the parent's to report, not "too large".
+    private async Task UploadTokenAsync(InputFileChangeEventArgs e)
+    {
+        string dataUrl;
+        try
+        {
+            var image = await ShrinkTokenAsync(e.File, "image/jpeg");
+            await using var stream = image.OpenReadStream(maxAllowedSize: ExpeditionService.MaxTokenImageChars);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            dataUrl = ExpeditionService.JpegDataUrlPrefix + Convert.ToBase64String(buffer.ToArray());
+        }
+        catch (IOException)
+        {
+            ShowToast("That picture is too large for a token. Try a smaller one.");
+            return;
+        }
+        catch (JSException)
+        {
+            ShowToast("That file is not a picture the browser can read.");
+            return;
+        }
+
+        if (dataUrl.Length > ExpeditionService.MaxTokenImageChars)
+        {
+            ShowToast("That picture is too large for a token. Try a smaller one.");
+            return;
+        }
+        await OnTokenImage.InvokeAsync(dataUrl);
     }
 
     // ── Quick note ──────────────────────────────────────────────────────

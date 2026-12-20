@@ -30,12 +30,16 @@
 .wr-pill-p1      { color: var(--p1); border-color: #2a4a7a; background: rgba(77,166,255,0.08); }
 .wr-pill-p2      { color: var(--p2); border-color: #7a2a2a; background: rgba(255,85,85,0.08); }
 .wr-pill-neutral { color: #888; border-color: #444; background: rgba(128,128,128,0.06); }
+.wr-pill-party,
+.wr-pill-gm      { color: var(--c); border-color: var(--c); background: rgba(128,128,128,0.06); }
+.wr-pill-unknown { color: #aaa; border-color: #555; border-style: dashed; background: repeating-linear-gradient(45deg, rgba(128,128,128,0.10) 0 4px, transparent 4px 8px); }
 
 /* Territory strip */
 .wr-control-strip { display: flex; height: 4px; width: 100%; overflow: hidden; }
 .wr-strip-p1      { background: var(--p1); }
 .wr-strip-p2      { background: var(--p2); }
 .wr-strip-neutral { background: #444; }
+.wr-strip-unknown { background: repeating-linear-gradient(45deg, #555 0 4px, #2a2a2a 4px 8px); }
 
 /* Two-column content row */
 .wr-content { display: flex; align-items: stretch; min-height: 0; }

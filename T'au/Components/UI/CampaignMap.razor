@@ -30,7 +30,11 @@
 
         @foreach (var node in Nodes.Where(n => n.X >= 0))
         {
-            var factionCss = node is Territory territory
+            NodeFace? face = null;
+            Faces?.TryGetValue(node.Id, out face);
+            var factionCss = face is not null
+                ? ""
+                : node is Territory territory
                 ? territory.ControllingPlayerId switch
                 {
                     "p1" => "node-p1",
@@ -42,11 +46,29 @@
             var hidden   = !IsReadOnly && node is Territory { IsPublic: false };
             <div class="map-node @factionCss @eventCss @(hidden ? "node-hidden" : "") @(_selectedId == node.Id ? "selected" : "")"
                  data-node-id="@node.Id"
+                 aria-label="@(face is not null ? $"{node.Name}, {face.Label}" : null)"
                  style="left:@(Fmt(node.X * 100))%;top:@(Fmt(node.Y * 100))%"
                  @onclick="@(() => HandleNodeClick(node.Id))"
                  @onclick:stopPropagation="true">
-                <div class="map-node-pip"></div>
+                @if (face is not null)
+                {
+                    <div class="map-node-face @(face.Unknown ? "unknown" : "")" data-face="@node.Id"
+                         style="--c:@face.Colour;@(face.IconUrl is null ? "" : $"background-image:url('{face.IconUrl}')")">@(face.Unknown ? "?" : "")</div>
+                }
+                else
+                {
+                    <div class="map-node-pip"></div>
+                }
                 <span class="map-node-label">@(hidden ? $"\U0001f512 {node.Name}" : node.Name)</span>
+            </div>
+        }
+
+        @if (PartyNodeId is not null && Nodes.FirstOrDefault(n => n.Id == PartyNodeId && n.X >= 0) is { } partyNode)
+        {
+            <div class="map-party" id="map-party"
+                 style="left:@(Fmt(partyNode.X * 100))%;top:@(Fmt(partyNode.Y * 100))%">
+                <div class="map-party-token" style="@(PartyTokenUrl is null ? "" : $"background-image:url('{PartyTokenUrl}')")"></div>
+                <span class="map-party-tag">Party</span>
             </div>
         }
 
@@ -156,6 +178,56 @@
     .node-event   { color: #bd93f9; }
     .node-hidden  { opacity: 0.55; }
 
+    .map-node-face {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        border: 2px solid var(--c, #8a8270);
+        color: var(--c, #8a8270);
+        background-color: rgba(0, 0, 0, 0.75);
+        background-size: cover;
+        background-position: center;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font: bold 16px 'Courier New', monospace;
+        box-shadow: 0 0 6px var(--c, #8a8270);
+    }
+    .map-node:hover .map-node-face,
+    .map-node.selected .map-node-face { box-shadow: 0 0 12px var(--c, #8a8270), 0 0 22px var(--c, #8a8270); }
+
+    .map-party {
+        position: absolute;
+        transform: translate(-50%, calc(-100% - 14px));
+        z-index: 12;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        pointer-events: none;
+        transition: left .6s, top .6s;
+    }
+    .map-party-token {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 2px solid #f0e6c8;
+        background-color: #222;
+        background-size: cover;
+        background-position: center;
+        box-shadow: 0 0 10px rgba(240, 230, 200, 0.7);
+    }
+    .map-party-tag {
+        font: bold 9px 'Courier New', monospace;
+        color: #f0e6c8;
+        background: rgba(0, 0, 0, 0.7);
+        padding: 0 4px;
+        border-radius: 2px;
+    }
+    @@media (prefers-reduced-motion: reduce) {
+        .map-party { transition: none; }
+    }
+
     .map-note-pin  { z-index: 11; }
     .map-note-icon { font-size: 16px; line-height: 1; }
     .note-public   { color: #50fa7b; }
@@ -172,6 +244,9 @@
     [Parameter] public bool   AllowDrag { get; set; }
     [Parameter] public bool   AllowPan  { get; set; }
     [Parameter] public string CssClass  { get; set; } = "";
+    [Parameter] public IReadOnlyDictionary<string, NodeFace>? Faces { get; set; }
+    [Parameter] public string? PartyNodeId { get; set; }
+    [Parameter] public string? PartyTokenUrl { get; set; }
 
     private ElementReference _canvas;
     private ElementReference _inner;

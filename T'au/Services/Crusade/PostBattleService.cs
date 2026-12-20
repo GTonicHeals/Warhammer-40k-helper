@@ -16,7 +16,8 @@ public sealed record BattleAmendment(string? CapturedTerritoryId, IReadOnlyList<
 public class PostBattleService(
     CampaignManagerService      campaigns,
     CrusadeManagerService       crusades,
-    ILogger<PostBattleService>  logger)
+    ILogger<PostBattleService>  logger,
+    ExpeditionService?          expedition = null)
 {
     private sealed record Step(BattleUnitResult Result, OrderOfBattle Order, CrusadeUnitCard Card, int Xp, bool Remove);
 
@@ -46,6 +47,8 @@ public class PostBattleService(
             await crusades.SaveCrusadeAsync(order);
         }
 
+        OrderOfBattle? winnerOrder = null;
+        string? capturedId = null;
         if (!string.IsNullOrEmpty(battle.WinnerPlayerId))
         {
             var loserId = battle.WinnerPlayerId == battle.Player1Id ? battle.Player2Id : battle.Player1Id;
@@ -56,7 +59,11 @@ public class PostBattleService(
 
             if (battle.CapturedTerritoryId is not null &&
                 campaign.MapNodes.OfType<Territory>().FirstOrDefault(t => t.Id == battle.CapturedTerritoryId) is { } territory)
-                territory.ControllingPlayerId = battle.WinnerPlayerId;
+            {
+                winnerOrder = battle.WinnerPlayerId == battle.Player1Id ? order1 : order2;
+                ApplyCapture(territory, battle.WinnerPlayerId, winnerOrder);
+                capturedId = territory.Id;
+            }
 
             foreach (var revealed in TerritoryReveal.RevealedByCapture(campaign.MapNodes, battle.CapturedTerritoryId))
                 revealed.IsPublic = true;
@@ -64,6 +71,14 @@ public class PostBattleService(
 
         battle.Status = BattleStatus.Completed;
         await campaigns.SaveCampaignAsync(campaign);
+
+        // The player sees every capture: whoever won, the new holder is what the player knows.
+        if (capturedId is not null && winnerOrder is not null)
+        {
+            await campaigns.RevealOwnerAsync(capturedId);
+            if (!winnerOrder.IsGmArmy && expedition is not null && (await expedition.GetAsync()).PartyOrderId == winnerOrder.Id)
+                await expedition.MovePartyAsync(capturedId);
+        }
         logger.LogInformation("Completed Battle {Id}", battle.Id);
     }
 
@@ -113,12 +128,14 @@ public class PostBattleService(
             fixes.Add(new DamageFix(r, order, card, d.ModelsLost, d.WoundsLost));
         }
 
+        OrderOfBattle? amendWinner = null;
         if (territoryChanged)
         {
             battle.CapturedTerritoryId = amendment.CapturedTerritoryId;
             if (captured is not null)
             {
-                captured.ControllingPlayerId = battle.WinnerPlayerId;
+                amendWinner = orders.FirstOrDefault(o => o.Id == (battle.WinnerPlayerId == battle.Player1Id ? battle.Player1OrderId : battle.Player2OrderId));
+                ApplyCapture(captured, battle.WinnerPlayerId, amendWinner);
                 foreach (var revealed in TerritoryReveal.RevealedByCapture(campaign.MapNodes, captured.Id))
                     revealed.IsPublic = true;
             }
@@ -145,7 +162,16 @@ public class PostBattleService(
 
         foreach (var order in changedOrders) await crusades.SaveCrusadeAsync(order);
         await campaigns.SaveCampaignAsync(campaign);
+        if (captured is not null) await campaigns.RevealOwnerAsync(captured.Id);
         logger.LogInformation("Amended Battle {Id}", battle.Id);
+    }
+
+    // The holder of a captured territory: the winning player, and the army only when it is a GM army
+    // (a player's capture clears any army that held it before).
+    private static void ApplyCapture(Territory t, string winnerPlayerId, OrderOfBattle? winnerOrder)
+    {
+        t.ControllingPlayerId = winnerPlayerId;
+        t.ControllingOrderId  = winnerOrder is { IsGmArmy: true } ? winnerOrder.Id : null;
     }
 
     private List<Step> Validate(BattleRecord battle, OrderOfBattle order1, OrderOfBattle order2)

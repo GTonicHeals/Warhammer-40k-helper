@@ -6,7 +6,8 @@ namespace Warhammer.Services;
 
 public class CampaignManagerService(
     IDbContextFactory<AppDbContext>  dbFactory,
-    ILogger<CampaignManagerService>  logger)
+    ILogger<CampaignManagerService>  logger,
+    CampaignChangeNotifier?          notifier = null)
 {
     // Convenience accessor exposing the last-loaded/saved instance.
     // Not a source of truth — callers should use the return value of LoadCampaignAsync.
@@ -169,6 +170,7 @@ public class CampaignManagerService(
             ctx.Campaigns.Add(campaign);
             await ctx.SaveChangesAsync();
             Campaign = campaign;
+            notifier?.Notify(campaign.Id);
             return;
         }
 
@@ -192,6 +194,7 @@ public class CampaignManagerService(
             await ctx.SaveChangesAsync();
             Campaign = campaign;
             logger.LogWarning("Campaign {Id} not found on save — inserted as new", campaign.Id);
+            notifier?.Notify(campaign.Id);
             return;
         }
 
@@ -209,13 +212,50 @@ public class CampaignManagerService(
             existing.RequisitionsSeeded = storedSeeded;
         }
 
+        // The revealed-owner snapshot is written only by RevealOwnerAsync. A caller's copy may be stale
+        // (or never revealed anything), so keep what is stored and ignore what the caller holds.
+        var storedSnapshots = existing.MapNodes.OfType<Territory>()
+            .ToDictionary(t => t.Id, t => (t.OwnerKnown, t.KnownControllingPlayerId, t.KnownControllingOrderId));
+
         Reconcile(ctx, existing.Players,       campaign.Players,       p => p.Id);
         Reconcile(ctx, existing.MapNodes,      campaign.MapNodes,      n => n.Id);
+
+        foreach (var t in existing.MapNodes.OfType<Territory>())
+        {
+            if (storedSnapshots.TryGetValue(t.Id, out var snap))
+                (t.OwnerKnown, t.KnownControllingPlayerId, t.KnownControllingOrderId) = snap;
+            else
+                (t.OwnerKnown, t.KnownControllingPlayerId, t.KnownControllingOrderId) = (false, null, null);
+        }
+
         Reconcile(ctx, existing.BattleHistory, campaign.BattleHistory, b => b.Id);
         Reconcile(ctx, existing.GmNotebook,    campaign.GmNotebook,    g => g.Id);
 
         await ctx.SaveChangesAsync();
         Campaign = campaign;
+        notifier?.Notify(campaign.Id);
+    }
+
+    // Tells the player what the holder of a territory is, as of now: copies the live holder into the
+    // snapshot the War Room reads. A single targeted update, so no whole-graph save can undo it.
+    public async Task<bool> RevealOwnerAsync(string territoryId)
+    {
+        await using var ctx = await dbFactory.CreateDbContextAsync();
+        var territories = ctx.Nodes.OfType<Territory>();
+
+        var campaignId = await territories.Where(t => t.Id == territoryId)
+            .Select(t => (int?)t.CampaignId).FirstOrDefaultAsync();
+        if (campaignId is null) return false;
+
+        var updated = await territories.Where(t => t.Id == territoryId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.OwnerKnown, true)
+                .SetProperty(t => t.KnownControllingPlayerId, t => t.ControllingPlayerId)
+                .SetProperty(t => t.KnownControllingOrderId, t => t.ControllingOrderId));
+        if (updated == 0) return false;
+
+        notifier?.Notify(campaignId.Value);
+        return true;
     }
 
     // Removes one Battle from the log. Deletes the row directly rather than saving the whole
@@ -225,10 +265,16 @@ public class CampaignManagerService(
     {
         await using var ctx = await dbFactory.CreateDbContextAsync();
 
+        var campaignId = await ctx.BattleRecords.Where(b => b.Id == battleId)
+            .Select(b => (int?)b.CampaignId).FirstOrDefaultAsync();
         var deleted = await ctx.BattleRecords.Where(b => b.Id == battleId).ExecuteDeleteAsync();
         Campaign?.BattleHistory.RemoveAll(b => b.Id == battleId);
 
-        if (deleted > 0) logger.LogInformation("Deleted Battle {Id}", battleId);
+        if (deleted > 0)
+        {
+            logger.LogInformation("Deleted Battle {Id}", battleId);
+            if (campaignId is not null) notifier?.Notify(campaignId.Value);
+        }
     }
 
     // Diffs the tracked collection against the incoming one by primary key:

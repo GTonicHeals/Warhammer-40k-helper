@@ -18,7 +18,10 @@ public class CampaignEditorGmGateTests : SqliteTestBase, IDisposable
     public CampaignEditorGmGateTests()
     {
         _ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        _ctx.Services.AddSingleton(new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance));
+        var campaignSvc = new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
+        _ctx.Services.AddSingleton(campaignSvc);
+        _ctx.Services.AddSingleton(new CrusadeManagerService(CreateFactory(), campaignSvc, NullLogger<CrusadeManagerService>.Instance));
+        _ctx.Services.AddSingleton(new ExpeditionService(CreateFactory(), campaignSvc));
     }
 
     private void AssertNoticeOnly(IRenderedComponent<CampaignEditor> cut)
