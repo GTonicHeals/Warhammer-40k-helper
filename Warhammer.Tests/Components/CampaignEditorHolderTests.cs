@@ -25,6 +25,7 @@ public class CampaignEditorHolderTests : SqliteTestBase, IDisposable
         var campaigns = new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
         _ctx.Services.AddSingleton(campaigns);
         _ctx.Services.AddSingleton(new CrusadeManagerService(CreateFactory(), campaigns, NullLogger<CrusadeManagerService>.Instance));
+        _ctx.Services.AddSingleton(new ExpeditionService(CreateFactory(), campaigns));
     }
 
     private CampaignManagerService Fresh() => new(CreateFactory(), NullLogger<CampaignManagerService>.Instance);

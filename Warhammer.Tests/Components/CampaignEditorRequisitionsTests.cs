@@ -22,6 +22,7 @@ public class CampaignEditorRequisitionsTests : SqliteTestBase, IDisposable
         var campaignSvc = new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
         _ctx.Services.AddSingleton(campaignSvc);
         _ctx.Services.AddSingleton(new CrusadeManagerService(CreateFactory(), campaignSvc, NullLogger<CrusadeManagerService>.Instance));
+        _ctx.Services.AddSingleton(new ExpeditionService(CreateFactory(), campaignSvc));
     }
 
     [Fact]

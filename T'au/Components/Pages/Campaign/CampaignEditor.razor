@@ -6,6 +6,7 @@
 
 @inject CampaignManagerService CampaignSvc
 @inject CrusadeManagerService CrusadeSvc
+@inject ExpeditionService ExpeditionSvc
 
 @if (!_isGm)
 {
@@ -95,7 +96,13 @@ else
 
         @if (_playMode)
         {
-            <GmTableMode Campaign="_campaign" OnNotesChanged="HandleGmNotesChanged" />
+            <GmTableMode Campaign="_campaign" OnNotesChanged="HandleGmNotesChanged"
+                         Expedition="_expedition" Orders="_orders"
+                         OnRevealOwner="HandleRevealOwnerAsync"
+                         OnMoveParty="HandleMovePartyAsync"
+                         OnPartyArmyChanged="HandlePartyArmyChangedAsync"
+                         OnTokenPreset="HandleTokenPresetAsync"
+                         OnTokenImage="HandleTokenImageAsync" />
         }
         else
         {
@@ -550,7 +557,9 @@ else
         if (!firstRender || _loaded || !_isGm) return;
         _loaded   = true;
         _campaign = await CampaignSvc.LoadCampaignAsync();
-        _gmArmies = (await CrusadeSvc.LoadAllCrusadesAsync()).Where(o => o.IsGmArmy).ToList();
+        _orders   = (await CrusadeSvc.LoadAllCrusadesAsync()).ToList();
+        _gmArmies = _orders.Where(o => o.IsGmArmy).ToList();
+        _expedition = await ExpeditionSvc.GetAsync();
 
         // Auto-place legacy nodes that have no coordinates yet
         int idx = 0;
@@ -678,16 +687,14 @@ else
         MarkDirty();
     }
 
+    private List<OrderOfBattle> _orders   = new();
     private List<OrderOfBattle> _gmArmies = new();
+    private Expedition? _expedition;
 
     private static string ControllerValue(Territory t) =>
         t.ControllingOrderId is { } oid ? $"order:{oid}" : t.ControllingPlayerId ?? "";
 
-    private bool ArmyNotSet(Territory t) =>
-        t.ControllingOrderId is null
-        && t.ControllingPlayerId is { } pid
-        && _gmArmies.Count >= 2
-        && _gmArmies.Any(a => a.PlayerId == pid);
+    private bool ArmyNotSet(Territory t) => TerritoryHolder.ArmyNotSet(t, _gmArmies);
 
     private void SetController(Territory territory, string? value)
     {
@@ -753,6 +760,47 @@ else
             _showSavedToast = false;
             StateHasChanged();
         }
+    }
+
+    // ── GM table mode: party and revealed owners ────────────────────────
+    // Each is a targeted write. The in-memory campaign gets the same change, so the next whole
+    // save (or the next render) does not carry the old value.
+    private async Task HandleRevealOwnerAsync(string territoryId)
+    {
+        if (_campaign is null || !await CampaignSvc.RevealOwnerAsync(territoryId)) return;
+        if (_campaign.MapNodes.OfType<Territory>().FirstOrDefault(t => t.Id == territoryId) is { } t)
+        {
+            // Unsaved Prep edits to the holder are not in the DB: copy the holder the reveal stored.
+            var stored = (await CampaignSvc.LoadCampaignAsync()).MapNodes.OfType<Territory>()
+                .FirstOrDefault(x => x.Id == territoryId);
+            t.OwnerKnown              = true;
+            t.KnownControllingPlayerId = stored?.KnownControllingPlayerId;
+            t.KnownControllingOrderId  = stored?.KnownControllingOrderId;
+        }
+    }
+
+    private async Task HandleMovePartyAsync((string TerritoryId, bool Reveal) move)
+    {
+        if (_campaign is null) return;
+        await ExpeditionWriteAsync(async () =>
+        {
+            // Throws for a territory not saved yet (added in Prep, no Save since): nothing moves.
+            if (await ExpeditionSvc.MovePartyAsync(move.TerritoryId, move.Reveal) && move.Reveal
+                && _campaign.MapNodes.OfType<Territory>().FirstOrDefault(t => t.Id == move.TerritoryId) is { } t)
+                t.IsPublic = true;
+        });
+    }
+
+    private Task HandlePartyArmyChangedAsync(string? orderId) => ExpeditionWriteAsync(() => ExpeditionSvc.SetPartyArmyAsync(orderId));
+    private Task HandleTokenPresetAsync(string presetId)       => ExpeditionWriteAsync(() => ExpeditionSvc.SetTokenPresetAsync(presetId));
+    private Task HandleTokenImageAsync(string dataUrl)         => ExpeditionWriteAsync(() => ExpeditionSvc.SetTokenImageAsync(dataUrl));
+
+    // The service refuses bad input (a GM army as the party, a non-image upload): keep what was there.
+    private async Task ExpeditionWriteAsync(Func<Task> write)
+    {
+        try { await write(); }
+        catch (InvalidOperationException) { }
+        _expedition = await ExpeditionSvc.GetAsync();
     }
 
     private async Task HandleGmNotesChanged()
