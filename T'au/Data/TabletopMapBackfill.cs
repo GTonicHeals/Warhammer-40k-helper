@@ -16,6 +16,8 @@ public static class TabletopMapBackfill
           AND (SELECT COUNT(*) FROM OrdersOfBattle o
                WHERE o.CampaignId = Nodes.CampaignId AND o.IsGmArmy = 1 AND o.PlayerId = Nodes.ControllingPlayerId) = 1
         """,
+        // Rows that predate the column must not read back as NULL.
+        "UPDATE Nodes SET OwnerKnown = 0 WHERE NodeType = 'Territory' AND OwnerKnown IS NULL",
         // The player keeps what they have already seen.
         "UPDATE Nodes SET OwnerKnown = 1, KnownControllingPlayerId = ControllingPlayerId, KnownControllingOrderId = ControllingOrderId WHERE NodeType = 'Territory' AND IsPublic = 1"
     ];

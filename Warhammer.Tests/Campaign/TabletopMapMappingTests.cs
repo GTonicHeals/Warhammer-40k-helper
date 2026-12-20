@@ -134,4 +134,25 @@ public class TabletopMapMappingTests : SqliteTestBase
         ts["hid"].KnownControllingPlayerId.Should().BeNull();
         ts["hid"].KnownControllingOrderId.Should().BeNull();
     }
+
+    [Fact]
+    public async Task Backfill_turns_a_null_OwnerKnown_into_false_so_old_rows_load()
+    {
+        var a = await NewCampaignAsync();
+        await using (var ctx = CreateContext())
+        {
+            ctx.Nodes.AddRange(
+                new Territory { Id = "pub", CampaignId = a, IsPublic = true },
+                new Territory { Id = "hid", CampaignId = a, IsPublic = false });
+            await ctx.SaveChangesAsync();
+            await ctx.Database.ExecuteSqlRawAsync("UPDATE Nodes SET OwnerKnown = NULL");
+        }
+
+        await RunBackfillAsync();
+
+        await using var read = CreateContext();
+        var ts = (await read.Nodes.OfType<Territory>().ToListAsync()).ToDictionary(t => t.Id);
+        ts["hid"].OwnerKnown.Should().BeFalse();
+        ts["pub"].OwnerKnown.Should().BeTrue();
+    }
 }

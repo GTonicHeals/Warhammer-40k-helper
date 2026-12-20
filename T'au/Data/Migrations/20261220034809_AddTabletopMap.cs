@@ -32,7 +32,8 @@ namespace Warhammer.Data.Migrations
                 name: "OwnerKnown",
                 table: "Nodes",
                 type: "INTEGER",
-                nullable: true);
+                nullable: true,
+                defaultValue: false);
 
             migrationBuilder.CreateTable(
                 name: "Expeditions",
