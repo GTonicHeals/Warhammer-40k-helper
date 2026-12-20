@@ -1,9 +1,14 @@
+using System.Text.RegularExpressions;
+
 namespace Warhammer.Helpers;
 
 public sealed record FactionLook(string Key, string Name, string Colour, string? IconUrl, string? CardUrl, string Credit);
 
-public static class FactionArt
+public static partial class FactionArt
 {
+    [GeneratedRegex(@"\btau\b", RegexOptions.CultureInvariant)]
+    private static partial Regex TauWord();
+
     private const string NeutralColour = "#8a8270";
 
     private static readonly FactionLook Tau = new("tau", "T'au Empire", "#e0702a",
@@ -25,9 +30,9 @@ public static class FactionArt
         if (string.IsNullOrWhiteSpace(faction)) return Neutral;
 
         var f = faction.Trim().ToLowerInvariant().Replace("'", "").Replace("’", "");
-        if (f.StartsWith("tau")) return Tau;
-        if (f.Contains("chaos") || f.Contains("renegade")) return Renegades;
-        if (f.Contains("ultramarine") || f.Contains("space marine")) return Ultramarines;
+        if (TauWord().IsMatch(f)) return Tau;
+        if (f.Contains("chaos", StringComparison.Ordinal) || f.Contains("renegade", StringComparison.Ordinal)) return Renegades;
+        if (f.Contains("ultramarine", StringComparison.Ordinal) || f.Contains("space marine", StringComparison.Ordinal)) return Ultramarines;
         return Neutral with { Name = faction.Trim() };
     }
 }

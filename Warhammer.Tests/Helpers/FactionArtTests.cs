@@ -9,6 +9,9 @@ public class FactionArtTests
     [InlineData("T'au Empire", "tau")] [InlineData("Tau Empire", "tau")] [InlineData("T’au Empire", "tau")]
     [InlineData("Space Marines", "ultramarines")] [InlineData("Ultramarines", "ultramarines")]
     [InlineData("Chaos Space Marines", "renegades")] [InlineData("Renegades", "renegades")]
+    [InlineData("Xenos - T'au Empire", "tau")] [InlineData("Imperium - Adeptus Astartes - Space Marines", "ultramarines")]
+    [InlineData("Imperium - Adeptus Astartes - Raven Guard", "other")] [InlineData("Chaos - Chaos Space Marines", "renegades")]
+    [InlineData("Tauntaun Riders", "other")]
     [InlineData("Astra Militarum", "other")] [InlineData(null, "other")] [InlineData("", "other")]
     public void For_matches_faction_names(string? faction, string key) =>
         FactionArt.For(faction).Key.Should().Be(key);
@@ -52,6 +55,15 @@ public class FactionArtTests
             File.Exists(Path.Combine(root, url!)).Should().BeTrue($"{url} should exist");
         }
     }
+
+    [Fact]
+    public void Unknown_prefixed_faction_keeps_its_full_name() =>
+        FactionArt.For("Imperium - Adeptus Astartes - Raven Guard").Name
+            .Should().Be("Imperium - Adeptus Astartes - Raven Guard");
+
+    [Fact]
+    public void Presets_offered_for_prefixed_tau_string() =>
+        TokenPresets.ForFaction("Xenos - T'au Empire").Should().BeEquivalentTo(TokenPresets.All);
 
     [Fact]
     public void Presets_are_offered_only_to_tau()
