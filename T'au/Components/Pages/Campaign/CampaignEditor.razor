@@ -1,9 +1,11 @@
 @page "/campaign-editor"
 @rendermode InteractiveServer
 @using Warhammer.Models.Campaign
+@using Warhammer.Models.Crusade
 @using Warhammer.Services
 
 @inject CampaignManagerService CampaignSvc
+@inject CrusadeManagerService CrusadeSvc
 
 @if (!_isGm)
 {
@@ -298,14 +300,24 @@ else
                                 <div class="mb-2">
                                     <label class="form-label small text-warning mb-1">Controller</label>
                                     <select id="ce-controller" class="form-select form-select-sm bg-dark text-white border-secondary"
-                                            value="@(territory.ControllingPlayerId ?? "")"
+                                            value="@ControllerValue(territory)"
                                             @onchange="e => SetController(territory, e.Value?.ToString())">
-                                        <option value="">— Neutral —</option>
+                                        <option value="">— Nobody —</option>
                                         @foreach (var player in _campaign.Players)
                                         {
                                             <option value="@player.Id">@player.Name (@player.Id.ToUpper())</option>
                                         }
+                                        @foreach (var army in _gmArmies)
+                                        {
+                                            <option value="order:@army.Id">@army.ArmyName — @army.Faction (GM)</option>
+                                        }
                                     </select>
+                                    @if (ArmyNotSet(territory))
+                                    {
+                                        <div id="ce-army-not-set" class="small text-warning mt-1">
+                                            <i class="bi bi-exclamation-triangle me-1"></i>Army not set — pick which GM army holds this territory.
+                                        </div>
+                                    }
                                 </div>
 
                                 @if (otherNodes.Any())
@@ -538,6 +550,7 @@ else
         if (!firstRender || _loaded || !_isGm) return;
         _loaded   = true;
         _campaign = await CampaignSvc.LoadCampaignAsync();
+        _gmArmies = (await CrusadeSvc.LoadAllCrusadesAsync()).Where(o => o.IsGmArmy).ToList();
 
         // Auto-place legacy nodes that have no coordinates yet
         int idx = 0;
@@ -665,9 +678,32 @@ else
         MarkDirty();
     }
 
+    private List<OrderOfBattle> _gmArmies = new();
+
+    private static string ControllerValue(Territory t) =>
+        t.ControllingOrderId is { } oid ? $"order:{oid}" : t.ControllingPlayerId ?? "";
+
+    private bool ArmyNotSet(Territory t) =>
+        t.ControllingOrderId is null
+        && t.ControllingPlayerId is { } pid
+        && _gmArmies.Count >= 2
+        && _gmArmies.Any(a => a.PlayerId == pid);
+
     private void SetController(Territory territory, string? value)
     {
-        territory.ControllingPlayerId = string.IsNullOrEmpty(value) ? null : value;
+        if (value is not null && value.StartsWith("order:"))
+        {
+            var id    = value["order:".Length..];
+            var order = _gmArmies.FirstOrDefault(a => a.Id == id);
+            if (order is null) return;
+            territory.ControllingOrderId  = order.Id;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(order.PlayerId) ? null : order.PlayerId;
+        }
+        else
+        {
+            territory.ControllingOrderId  = null;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(value) ? null : value;
+        }
         MarkDirty();
     }
 
