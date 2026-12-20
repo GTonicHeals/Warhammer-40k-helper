@@ -58,6 +58,16 @@ public class FactionCardTests : IDisposable
     }
 
     [Fact]
+    public void Seat_with_no_army_reads_as_unknown_not_held()
+    {
+        var cut = Render(Terr(), new SeenOwner(SeenOwnerKind.Seat, Seat: "gm"), null, "Unknown");
+
+        cut.Find(".fc-art").ClassList.Should().Contain("unknown");
+        cut.Markup.Should().NotContain("Held by");
+        cut.FindAll("dt").First(d => d.TextContent == "Controller").NextElementSibling!.TextContent.Should().Be("No intel");
+    }
+
+    [Fact]
     public void Empty_fields_read_no_intel()
     {
         var t = new Territory { Name = "Bare", Description = "", BuffEffect = "" };

@@ -6,7 +6,7 @@
 <div class="fc-overlay" id="fc-overlay" @onclick="OnClose">
     <div class="fc-card" role="dialog" aria-modal="true" aria-label="@Territory.Name" tabindex="-1" @ref="_card"
          style="border-color: @Colour;" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
-        @if (Seen.Kind == SeenOwnerKind.Unknown)
+        @if (NoIntel)
         {
             <div class="fc-art unknown"><h2>@Territory.Name: controller unknown</h2></div>
         }
@@ -22,7 +22,7 @@
             <div class="fc-art plain"><h2>@Territory.Name</h2><p>Held by @OwnerLabel</p></div>
         }
         <dl class="fc-rows">
-            <dt>Controller</dt><dd>@(Seen.Kind == SeenOwnerKind.Unknown ? "No intel" : Or(OwnerLabel))</dd>
+            <dt>Controller</dt><dd>@(NoIntel ? "No intel" : Or(OwnerLabel))</dd>
             <dt>Terrain</dt><dd>@TerrainHelpers.Label(Territory.TerrainType)</dd>
             <dt>Sitrep</dt><dd>@Or(Territory.Description)</dd>
             <dt>Buff</dt><dd>@Or(Territory.BuffEffect)</dd>
@@ -69,6 +69,9 @@
     private ElementReference _card;
 
     private string Colour => Look?.Colour ?? FactionArt.Neutral.Colour;
+
+    /// <summary>A seat with no army set is shown as unknown: it could be an enemy, a neutral or an ally.</summary>
+    private bool NoIntel => Seen.Kind is SeenOwnerKind.Unknown or SeenOwnerKind.Seat;
 
     private static string Or(string? s) => string.IsNullOrWhiteSpace(s) ? "No intel" : s;
 

@@ -59,7 +59,7 @@ public class PlayerViewTests
             T(known: true),
             T(livePlayer: "p2", liveOrder: "o1"),
         };
-        PlayerView.Tally(list, Seat).Should().Be(new OwnerTally(1, 2, 1, 1));
+        PlayerView.Tally(list, Seat).Should().Be(new OwnerTally(1, 1, 1, 2));
     }
 
     [Fact] public void Face_of_a_missing_army_is_neutral_unknown_army()
@@ -97,13 +97,15 @@ public class PlayerViewTests
         PlayerView.OwnerLabel(seen, Orders(), null, []).Should().Be("Iron Hand (Ultramarines)");
     }
 
-    [Fact] public void Seat_face_is_neutral_with_player_name()
+    [Fact] public void Seat_with_no_army_shows_as_unknown()
     {
         var seen = new SeenOwner(SeenOwnerKind.Seat, Seat: "p2");
         var players = new[] { new CampaignPlayer { Id = "p2", Name = "Bob" } };
-        PlayerView.FaceOf(seen, Orders(), null, players).Label.Should().Be("Bob");
-        PlayerView.OwnerLabel(seen, Orders(), null, players).Should().Be("Bob");
-        PlayerView.OwnerLabel(seen, Orders(), null, []).Should().Be("p2");
+        var face = PlayerView.FaceOf(seen, Orders(), null, players);
+        face.Label.Should().Be("Unknown");
+        face.Unknown.Should().BeTrue();
+        face.IconUrl.Should().BeNull();
+        PlayerView.OwnerLabel(seen, Orders(), null, players).Should().Be("Unknown");
         PlayerView.OwnerLabel(new SeenOwner(SeenOwnerKind.Nobody), Orders(), null, []).Should().Be("Nobody");
     }
 

@@ -3,7 +3,8 @@ using Warhammer.Models.Crusade;
 
 namespace Warhammer.Helpers;
 
-/// <summary>Seat = a seat with no army ref (incl. "GM, army not set").</summary>
+/// <summary>Seat = a seat with no army ref (incl. "GM, army not set"): the player sees it as Unknown,
+/// since it could be an enemy, a neutral or an ally until the GM picks the army.</summary>
 public enum SeenOwnerKind { Unknown, Nobody, Party, GmArmy, Seat }
 
 public sealed record SeenOwner(SeenOwnerKind Kind, string? OrderId = null, string? Seat = null);
@@ -60,8 +61,7 @@ public static class PlayerView
             switch (OwnerSeen(t, partySeat).Kind)
             {
                 case SeenOwnerKind.Party: party++; break;
-                case SeenOwnerKind.GmArmy:
-                case SeenOwnerKind.Seat: gm++; break;
+                case SeenOwnerKind.GmArmy: gm++; break;
                 case SeenOwnerKind.Nobody: nobody++; break;
                 default: unknown++; break;
             }
@@ -75,7 +75,6 @@ public static class PlayerView
             SeenOwnerKind.Party => FactionArt.For(partyFaction),
             SeenOwnerKind.GmArmy => seen.OrderId != null && orders.TryGetValue(seen.OrderId, out var o)
                 ? FactionArt.For(o.Faction) : FactionArt.Neutral,
-            SeenOwnerKind.Seat => FactionArt.Neutral,
             _ => null,
         };
 
@@ -85,10 +84,9 @@ public static class PlayerView
         var neutral = FactionArt.Neutral;
         switch (seen.Kind)
         {
-            case SeenOwnerKind.Unknown: return new NodeFace(neutral.Colour, null, true, "Unknown");
+            case SeenOwnerKind.Unknown:
+            case SeenOwnerKind.Seat: return new NodeFace(neutral.Colour, null, true, "Unknown");
             case SeenOwnerKind.Nobody: return new NodeFace(neutral.Colour, null, false, "Nobody");
-            case SeenOwnerKind.Seat:
-                return new NodeFace(neutral.Colour, null, false, SeatName(seen.Seat, players));
             case SeenOwnerKind.GmArmy when seen.OrderId == null || !orders.ContainsKey(seen.OrderId):
                 return new NodeFace(neutral.Colour, null, false, UnknownArmy);
         }
@@ -104,11 +102,8 @@ public static class PlayerView
             SeenOwnerKind.Party => string.IsNullOrWhiteSpace(partyFaction) ? "Player" : FactionArt.For(partyFaction).Name,
             SeenOwnerKind.GmArmy => seen.OrderId != null && orders.TryGetValue(seen.OrderId, out var o)
                 ? $"{o.ArmyName} ({o.Faction})" : UnknownArmy,
-            SeenOwnerKind.Seat => SeatName(seen.Seat, players),
+            SeenOwnerKind.Seat => "Unknown",
             SeenOwnerKind.Nobody => "Nobody",
             _ => "No intel",
         };
-
-    private static string SeatName(string? seat, IEnumerable<CampaignPlayer>? players)
-        => players?.FirstOrDefault(p => p.Id == seat)?.Name ?? seat ?? "Unknown";
 }
