@@ -880,6 +880,9 @@
         await SaveAsync();
     }
 
+    // For the parent page: a write it made for this view failed and the GM should know.
+    public void ShowMessage(string text) => ShowToast(text);
+
     private async void ShowToast(string text, bool keepUndo = false)
     {
         if (!keepUndo) _undoNote = null;
@@ -895,30 +898,40 @@
 
     // ── Party token ─────────────────────────────────────────────────────
     // The browser shrinks the picture to 256×256 JPEG first, so the data URL stays small.
+    // The format must stay image/jpeg: ExpeditionService accepts only a base64 JPEG data URL.
+    // Virtual so tests can stand in for the browser's resize, which needs a real InputFile.
+    protected virtual async Task<IBrowserFile> ShrinkTokenAsync(IBrowserFile file, string format) =>
+        await file.RequestImageFileAsync(format, 256, 256);
+
+    // Only the read is guarded: a failure in the parent's write is the parent's to report, not "too large".
     private async Task UploadTokenAsync(InputFileChangeEventArgs e)
     {
+        string dataUrl;
         try
         {
-            var image = await e.File.RequestImageFileAsync("image/jpeg", 256, 256);
+            var image = await ShrinkTokenAsync(e.File, "image/jpeg");
             await using var stream = image.OpenReadStream(maxAllowedSize: ExpeditionService.MaxTokenImageChars);
             using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer);
-            var dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(buffer.ToArray());
-            if (dataUrl.Length > ExpeditionService.MaxTokenImageChars)
-            {
-                ShowToast("That picture is too large for a token. Try a smaller one.");
-                return;
-            }
-            await OnTokenImage.InvokeAsync(dataUrl);
+            dataUrl = ExpeditionService.JpegDataUrlPrefix + Convert.ToBase64String(buffer.ToArray());
         }
         catch (IOException)
         {
             ShowToast("That picture is too large for a token. Try a smaller one.");
+            return;
         }
         catch (JSException)
         {
             ShowToast("That file is not a picture the browser can read.");
+            return;
         }
+
+        if (dataUrl.Length > ExpeditionService.MaxTokenImageChars)
+        {
+            ShowToast("That picture is too large for a token. Try a smaller one.");
+            return;
+        }
+        await OnTokenImage.InvokeAsync(dataUrl);
     }
 
     // ── Quick note ──────────────────────────────────────────────────────

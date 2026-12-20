@@ -144,6 +144,66 @@ public class CampaignEditorTableModeTests : SqliteTestBase, IDisposable
         cut.Find(".gt-token[data-token='commander']").GetAttribute("aria-pressed").Should().Be("true");
     }
 
+    [Fact]
+    public async Task Moving_to_a_territory_revealed_only_in_unsaved_prep_tells_the_gm_and_moves_nothing()
+    {
+        var cut = await PlayWithPartyAsync();
+        await cut.Find("#ce-mode-prep").ClickAsync(new MouseEventArgs());
+        await cut.Find("#ce-reveal-all").ClickAsync(new MouseEventArgs());   // public here, hidden in the DB
+        await cut.Find("#ce-mode-play").ClickAsync(new MouseEventArgs());
+
+        await cut.Find(".map-node[data-node-id='hid']").ClickAsync(new MouseEventArgs());
+        await cut.Find("#gt-move-party").ClickAsync(new MouseEventArgs());
+
+        cut.Find(".gt-toast").TextContent.Should().Contain("Save your Prep changes first");
+        cut.FindAll("#gt-party-here").Should().BeEmpty();
+        var expeditions = new ExpeditionService(CreateFactory(), Fresh());
+        (await expeditions.GetAsync()).PartyTerritoryId.Should().BeNull();
+        (await SavedAsync("hid")).IsPublic.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Moving_to_a_territory_never_saved_tells_the_gm_and_moves_nothing()
+    {
+        var cut = await PlayWithPartyAsync();
+        await AddUnsavedTerritoryAsync(cut, "Fresh Ground");
+        var newId = NewNodeId(cut);
+
+        await cut.Find($".map-node[data-node-id='{newId}']").ClickAsync(new MouseEventArgs());
+        await cut.Find("#gt-reveal-move").ClickAsync(new MouseEventArgs());
+
+        cut.Find(".gt-toast").TextContent.Should().Contain("Save your Prep changes first");
+        var expeditions = new ExpeditionService(CreateFactory(), Fresh());
+        (await expeditions.GetAsync()).PartyTerritoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Revealing_the_owner_of_an_unsaved_territory_tells_the_gm()
+    {
+        var cut = await PlayWithPartyAsync();
+        await AddUnsavedTerritoryAsync(cut, "Fresh Ground");
+        var newId = NewNodeId(cut);
+
+        await cut.Find($".map-node[data-node-id='{newId}']").ClickAsync(new MouseEventArgs());
+        await cut.Find("#gt-reveal-owner").ClickAsync(new MouseEventArgs());
+
+        cut.Find(".gt-toast").TextContent.Should().Contain("Save your Prep changes first");
+        (await Fresh().LoadCampaignAsync()).MapNodes.Should().NotContain(n => n.Id == newId);
+    }
+
+    // Back to Prep, add a territory through the form, no Save, then Play again.
+    private static async Task AddUnsavedTerritoryAsync(IRenderedComponent<CampaignEditor> cut, string name)
+    {
+        await cut.Find("#ce-mode-prep").ClickAsync(new MouseEventArgs());
+        await cut.Find("input[placeholder='e.g. Sector Alpha']").ChangeAsync(new ChangeEventArgs { Value = name });
+        await cut.FindAll("button").Single(b => b.TextContent.Contains("Add Territory")).ClickAsync(new MouseEventArgs());
+        await cut.Find("#ce-mode-play").ClickAsync(new MouseEventArgs());
+    }
+
+    private static string NewNodeId(IRenderedComponent<CampaignEditor> cut) =>
+        cut.FindAll(".map-node").Select(n => n.GetAttribute("data-node-id")!)
+           .Single(id => id is not "vis" and not "hid");
+
     void IDisposable.Dispose()
     {
         _ctx.Dispose();

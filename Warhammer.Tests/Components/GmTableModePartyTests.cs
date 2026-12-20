@@ -1,6 +1,7 @@
 using Bunit;
 using FluentAssertions;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
 using Warhammer.Components.UI;
 using Warhammer.Models.Campaign;
 using Warhammer.Models.Crusade;
@@ -240,6 +241,59 @@ public class GmTableModePartyTests : IDisposable
     {
         var cut = Render(Campaign(), Party(orderId: null, at: "vis"));
         cut.FindAll(".map-party-token").Should().BeEmpty();
+    }
+
+    // bUnit's files cannot go through the browser's resize: stand in for it, and record the format asked for.
+    public class UploadableTable : GmTableMode
+    {
+        public List<string> Formats { get; } = new();
+
+        protected override Task<IBrowserFile> ShrinkTokenAsync(IBrowserFile file, string format)
+        {
+            Formats.Add(format);
+            return Task.FromResult(file);
+        }
+    }
+
+    private IRenderedComponent<UploadableTable> RenderUploadable(Func<string, Task> onImage) =>
+        _ctx.RenderComponent<UploadableTable>(p => p
+            .Add(x => x.Campaign, Campaign())
+            .Add(x => x.Expedition, Party())
+            .Add(x => x.Orders, new[] { Tau, Horde })
+            .Add(x => x.OnTokenImage, EventCallback.Factory.Create<string>(this, onImage)));
+
+    [Fact]
+    public void Upload_sends_a_base64_jpeg_data_url_the_service_accepts()
+    {
+        var cut = RenderUploadable(url => { _images.Add(url); return Task.CompletedTask; });
+
+        cut.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromBinary(new byte[] { 1, 2, 3, 250 }, "t.png", contentType: "image/png"));
+
+        cut.Instance.Formats.Should().Equal("image/jpeg");
+        _images.Should().Equal(ExpeditionService.JpegDataUrlPrefix + Convert.ToBase64String(new byte[] { 1, 2, 3, 250 }));
+    }
+
+    [Fact]
+    public void Upload_too_large_to_read_says_so()
+    {
+        var cut = RenderUploadable(url => { _images.Add(url); return Task.CompletedTask; });
+
+        cut.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromBinary(new byte[ExpeditionService.MaxTokenImageChars + 1], "big.jpg"));
+
+        cut.WaitForAssertion(() => cut.Find(".gt-toast").TextContent.Should().Contain("too large"));
+        _images.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_failure_in_the_parent_is_not_reported_as_too_large()
+    {
+        var cut = RenderUploadable(_ => throw new IOException("disk on fire"));
+
+        try { cut.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromBinary(new byte[] { 1, 2, 3 }, "t.jpg")); }
+        catch (IOException) { /* the parent's own failure, not the upload's */ }
+
+        cut.FindAll(".gt-toast").Should().BeEmpty();
+        cut.Markup.Should().NotContain("too large");
     }
 
     public void Dispose() => _ctx.Dispose();

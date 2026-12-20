@@ -142,6 +142,26 @@ public class ExpeditionServiceTests : SqliteTestBase
         (await ReloadAsync()).TokenImage.Should().Be("data:image/jpeg;base64,AAA");
     }
 
+    [Theory]
+    [InlineData("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")]
+    [InlineData("data:image/svg+xml,<svg onload=alert(1)></svg>")]
+    [InlineData("data:image/jpeg,AAAA")]
+    [InlineData("data:image/jpeg;base64,AAAA\")")]
+    [InlineData("data:image/jpeg;base64,AA'AA")]
+    [InlineData("data:image/jpeg;base64,AAAA);background:url(x")]
+    [InlineData("data:image/jpeg;base64,")]
+    public async Task SetTokenImage_accepts_only_a_base64_jpeg_data_url(string bad)
+    {
+        await SeedAsync(("a1", false));
+        var svc = CreateService();
+        const string good = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ+/==";
+        await svc.SetTokenImageAsync(good);
+        (await ReloadAsync()).TokenImage.Should().Be(good);
+
+        await svc.Invoking(s => s.SetTokenImageAsync(bad)).Should().ThrowAsync<InvalidOperationException>();
+        (await ReloadAsync()).TokenImage.Should().Be(good, "a refused value keeps the one already there");
+    }
+
     [Fact]
     public async Task SetTokenPreset_clears_an_uploaded_image()
     {
@@ -167,7 +187,7 @@ public class ExpeditionServiceTests : SqliteTestBase
         await svc.SetPartyArmyAsync("a1");
         await svc.MovePartyAsync("pub");
         await svc.SetTokenPresetAsync("stealth");
-        await svc.SetTokenImageAsync("data:image/png;base64,AAA");
+        await svc.SetTokenImageAsync("data:image/jpeg;base64,AAA");
         seen.Should().Equal(id, id, id, id);
     }
 

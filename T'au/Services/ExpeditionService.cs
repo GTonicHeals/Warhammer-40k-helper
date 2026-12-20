@@ -14,6 +14,10 @@ public class ExpeditionService(
     CampaignChangeNotifier?         notifier = null)
 {
     public const int MaxTokenImageChars = 200_000;
+    public const string JpegDataUrlPrefix = "data:image/jpeg;base64,";
+
+    private static readonly System.Buffers.SearchValues<char> Base64Chars =
+        System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
     public async Task<Expedition> GetAsync()
     {
@@ -82,8 +86,12 @@ public class ExpeditionService(
 
     public async Task SetTokenImageAsync(string dataUrl)
     {
-        if (dataUrl is null || !dataUrl.StartsWith("data:image/", StringComparison.Ordinal))
-            throw new InvalidOperationException("The token must be an image.");
+        // Only what the upload makes (a base64 JPEG): the value lands in a CSS url(), so nothing
+        // else, no svg and no quote, may get through.
+        if (dataUrl is null || !dataUrl.StartsWith(JpegDataUrlPrefix, StringComparison.Ordinal) ||
+            dataUrl.Length == JpegDataUrlPrefix.Length ||
+            dataUrl.AsSpan(JpegDataUrlPrefix.Length).ContainsAnyExcept(Base64Chars))
+            throw new InvalidOperationException("The token must be a base64 JPEG data URL.");
         if (dataUrl.Length > MaxTokenImageChars)
             throw new InvalidOperationException("The token image is too large.");
         var campaignId = await campaigns.GetCurrentCampaignIdAsync();
