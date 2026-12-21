@@ -77,7 +77,7 @@
         </aside>
 
         <section class="gt-map" aria-label="Campaign map">
-            <CampaignMap Nodes="Campaign.MapNodes"
+            <CampaignMap Nodes="Campaign.MapNodes" Players="Campaign.Players"
                          MapNotes="Campaign.GmNotebook.Where(n => n.X >= 0).ToList()"
                          Surface="WorldSurfaceSettings.From(Campaign)"
                          AllowPan="true"
@@ -744,8 +744,7 @@
     private (string Css, string Label) OwnerOf(Node node)
     {
         if (node is not Territory { ControllingPlayerId: { } pid }) return ("", node is CampaignEvent ? "Event" : "Unclaimed");
-        var name = Campaign.Players.FirstOrDefault(p => p.Id == pid)?.Name;
-        var label = string.IsNullOrWhiteSpace(name) ? (pid == "p1" ? "Player 1" : pid == "p2" ? "Player 2" : pid) : name;
+        var label = PlayerView.SideName(pid, Campaign.Players, _ordersById.Values);
         var key = PlayerTheme.SeatColourKey(pid, Campaign.Players);
         return (key is "p1" or "p2" ? key : "", label);
     }

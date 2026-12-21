@@ -190,6 +190,6 @@ public class PlayerThemeTests
 
         var legacy = new List<Warhammer.Models.Campaign.CampaignPlayer> { new() { Id = "p1" }, new() { Id = "p2" } };
         PlayerTheme.SeatColourKey("p1", legacy).Should().Be("p1");
-        PlayerTheme.SeatColourKey("p4", legacy).Should().Be("p4");
+        PlayerTheme.SeatColourKey("p4", legacy).Should().Be("", "a key that is not a seat gets no player colour");
     }
 }
