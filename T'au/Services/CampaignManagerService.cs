@@ -67,7 +67,9 @@ public class CampaignManagerService(
 
     public async Task<Campaign> CreateCampaignAsync(string name)
     {
+        // A new campaign has no players: the GM sets them up on the Campaign Setup page.
         var campaign = CreateDefault();
+        campaign.Players.Clear();
         if (!string.IsNullOrWhiteSpace(name)) campaign.CampaignName = name.Trim();
 
         await using (var ctx = await dbFactory.CreateDbContextAsync())
@@ -105,6 +107,9 @@ public class CampaignManagerService(
         await ctx.SaveChangesAsync();
         logger.LogInformation("Deleted campaign {Id}", campaignId);
     }
+
+    // Drops the cached campaign so the next LoadCampaignAsync reads what another service wrote.
+    public void Invalidate() => Campaign = null;
 
     public async Task<Campaign> LoadCampaignAsync()
     {

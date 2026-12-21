@@ -34,6 +34,7 @@ builder.Services.AddScoped<GameStateService>();
 builder.Services.AddScoped<StratagemService>();
 builder.Services.AddScoped<WoundCalcStateService>();
 builder.Services.AddScoped<CrusadeManagerService>();
+builder.Services.AddScoped<PlayerSetupService>();
 builder.Services.AddScoped<CrusadeLocalStorageImporter>();
 builder.Services.AddScoped<Warhammer.Services.Crusade.PostBattleService>();
 builder.Services.AddSingleton<CampaignChangeNotifier>();

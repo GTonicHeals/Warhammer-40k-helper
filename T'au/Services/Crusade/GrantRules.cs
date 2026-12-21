@@ -39,23 +39,30 @@ public static class GrantRules
         if (datasheet is null) return (BuyOutcome.DatasheetMissing, null);
         if (OverBy(order, grant) > 0) return (BuyOutcome.OverSupply, null);
 
+        var card = CardFor(grant.DatasheetName, grant.Points, datasheet, grant.RosterId, order.PlayerId, isCharacter);
+        order.Units.Add(card);
+        order.AvailableUnits.Remove(grant);
+        return (BuyOutcome.Bought, card);
+    }
+
+    // A Crusade card for a datasheet from rosterId, in an army whose home army sheet is homeSheetId.
+    public static CrusadeUnitCard CardFor(string datasheetName, int points, Selection datasheet,
+                                          string rosterId, string homeSheetId, bool? isCharacter = null)
+    {
         var flags = CrusadeUnitFlags.FromKeywords(RosterHelper.GetKeywords(datasheet));
         var (count, wounds) = UnitStrength.FromRoster(datasheet);
-        var card = new CrusadeUnitCard
+        return new CrusadeUnitCard
         {
-            UnitName = grant.DatasheetName,
-            DatasheetName = grant.DatasheetName,
-            TotalPoints = grant.Points,
+            UnitName = datasheetName,
+            DatasheetName = datasheetName,
+            TotalPoints = points,
             IsCharacter = isCharacter ?? flags.IsCharacter,
             IsTitanic = flags.IsTitanic,
             XpEligible = flags.XpEligible,
             ModelCount = count,
             WoundsPerModel = wounds,
-            SourceRosterId = grant.RosterId == order.PlayerId ? null : grant.RosterId,
+            SourceRosterId = rosterId == homeSheetId ? null : rosterId,
         };
-        order.Units.Add(card);
-        order.AvailableUnits.Remove(grant);
-        return (BuyOutcome.Bought, card);
     }
 
     public static int PointsOf(Selection unit)
