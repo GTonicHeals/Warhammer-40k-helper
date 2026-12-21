@@ -320,9 +320,9 @@ else
                                             value="@ControllerValue(territory)"
                                             @onchange="e => SetController(territory, e.Value?.ToString())">
                                         <option value="">— Nobody —</option>
-                                        @foreach (var player in _campaign.Players)
+                                        @foreach (var (seat, label) in SeatOptions(territory))
                                         {
-                                            <option value="@player.Id">@player.Name (@player.Id.ToUpper())</option>
+                                            <option value="@seat">@label</option>
                                         }
                                         @foreach (var army in _gmArmies)
                                         {
@@ -705,6 +705,27 @@ else
         t.ControllingOrderId is { } oid ? $"order:{oid}" : t.ControllingPlayerId ?? "";
 
     private bool ArmyNotSet(Territory t) => TerritoryHolder.ArmyNotSet(t, _gmArmies);
+
+    // Seats worth offering as a holder: those with an army of their own (named by that army), plus
+    // the seat this territory already holds so picking nothing never silently changes it.
+    // Leftover seats with no army (e.g. "Player 2" after a book copy) would only make an "Unknown" holder.
+    private IEnumerable<(string Seat, string Label)> SeatOptions(Territory t)
+    {
+        var bySeat = _orders.Where(o => !o.IsGmArmy && !string.IsNullOrEmpty(o.SideKey))
+                            .GroupBy(o => o.SideKey)
+                            .ToDictionary(g => g.Key, g => string.Join(", ", g.Select(o => o.ArmyName)));
+        var current = t.ControllingOrderId is null ? t.ControllingPlayerId : null;
+        var seats = _campaign!.Players.Select(p => p.Id)
+            .Concat(bySeat.Keys)
+            .Append(current)
+            .Where(id => !string.IsNullOrEmpty(id) && (bySeat.ContainsKey(id) || id == current))
+            .Distinct();
+        foreach (var id in seats)
+        {
+            var name = _campaign.Players.FirstOrDefault(p => p.Id == id)?.Name ?? id!.ToUpper();
+            yield return (id!, bySeat.TryGetValue(id!, out var armies) ? $"{name} — {armies}" : $"{name} ({id!.ToUpper()})");
+        }
+    }
 
     private void SetController(Territory territory, string? value)
     {
