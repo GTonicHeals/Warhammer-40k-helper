@@ -30,12 +30,15 @@ public class CampaignEditorHolderTests : SqliteTestBase, IDisposable
 
     private CampaignManagerService Fresh() => new(CreateFactory(), NullLogger<CampaignManagerService>.Instance);
 
-    private async Task<IRenderedComponent<CampaignEditor>> RenderAsync(int gmArmies, string? controllingPlayerId = null)
+    private async Task<IRenderedComponent<CampaignEditor>> RenderAsync(int gmArmies, string? controllingPlayerId = null,
+                                                                       bool partyArmy = false)
     {
         var campaigns = Fresh();
         var crusades = new CrusadeManagerService(CreateFactory(), campaigns, NullLogger<CrusadeManagerService>.Instance);
         for (var i = 1; i <= gmArmies; i++)
             await crusades.SaveCrusadeAsync(new OrderOfBattle { Id = $"gm{i}", ArmyName = $"Horde {i}", Faction = "Orks", PlayerId = "p2", IsGmArmy = true });
+        if (partyArmy)
+            await crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "party", ArmyName = "Shas Cadre", Faction = "Xenos - T'au Empire", PlayerId = "p1" });
 
         var campaign = await campaigns.LoadCampaignAsync();
         campaign.MapNodes.Add(new Territory { Id = "t1", Name = "Hab t1", X = 0.5, Y = 0.5, ControllingPlayerId = controllingPlayerId });
@@ -80,7 +83,7 @@ public class CampaignEditorHolderTests : SqliteTestBase, IDisposable
     [Fact]
     public async Task Picking_a_seat_clears_the_army()
     {
-        var cut = await RenderAsync(2);
+        var cut = await RenderAsync(2, partyArmy: true);
         await Pick(cut, "order:gm1");
 
         await Pick(cut, "p1");
@@ -99,6 +102,28 @@ public class CampaignEditorHolderTests : SqliteTestBase, IDisposable
 
         await Pick(cut, "order:gm1");
         cut.FindAll("#ce-army-not-set").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Only_seats_with_their_own_army_are_listed_by_army()
+    {
+        var cut = await RenderAsync(1, partyArmy: true);
+
+        var options = cut.FindAll("#ce-controller option").Select(o => (o.GetAttribute("value"), o.TextContent.Trim())).ToList();
+        options.Should().Equal(
+            ("", "— Nobody —"),
+            ("p1", "Player 1 — Shas Cadre"),
+            ("order:gm1", "Horde 1 — Orks (GM)"));
+    }
+
+    [Fact]
+    public async Task A_seat_the_territory_already_holds_stays_listed()
+    {
+        var cut = await RenderAsync(1, controllingPlayerId: "p2");
+
+        var values = cut.FindAll("#ce-controller option").Select(o => o.GetAttribute("value")).ToList();
+        values.Should().Contain("p2").And.NotContain("p1");
+        cut.Find("#ce-controller").GetAttribute("value").Should().Be("p2");
     }
 
     public new void Dispose()
