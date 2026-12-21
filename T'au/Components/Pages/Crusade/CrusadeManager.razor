@@ -7,6 +7,7 @@
 @inject RosterLoadService RosterLoader
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject CampaignManagerService CampaignSvc
 @implements IDisposable
 
 <PageTitle>Crusade Manager</PageTitle>
@@ -41,6 +42,10 @@
                         <div class="crusade-card">
                             <div class="crusade-card-header">
                                 <i class="bi bi-shield-shaded me-2"></i>
+                                @if (SeatName(crusade) is { } seatName)
+                                {
+                                    <span class="badge bg-dark border border-warning text-warning me-2 seat-badge" title="The player this army plays as">@seatName</span>
+                                }
                                 @(string.IsNullOrWhiteSpace(crusade.ArmyName) ? "Unnamed Crusade" : crusade.ArmyName)
                                 @if (!string.IsNullOrEmpty(crusade.PlayerId))
                                 {
@@ -75,12 +80,15 @@
                                     <button class="btn btn-sm btn-warning flex-grow-1" @onclick="() => Open(crusade.Id)">
                                         <i class="bi bi-folder2-open"></i> Open
                                     </button>
+                                    @if (_isGm)
+                                    {
                                     <button class="btn btn-sm btn-outline-danger crusade-delete-btn"
                                             @onclick="() => Delete(crusade.Id)"
                                             title="Delete crusade"
                                             aria-label="Delete crusade">
                                         <i class="bi bi-trash"></i>
                                     </button>
+                                    }
                                 </div>
                             </div>
                         </div>
@@ -89,8 +97,12 @@
             </div>
         }
 
+        @* Player armies are made on Campaign Setup; this form makes the armies the GM runs. *@
+        @if (_isGm)
+        {
         <div class="new-crusade-form">
-            <h3 class="text-warning"><i class="bi bi-plus-circle"></i> Begin a New Crusade</h3>
+            <h3 class="text-warning"><i class="bi bi-plus-circle"></i> Begin a New GM Army</h3>
+            <p class="small text-secondary">Players are set up on <a href="campaign-setup">Campaign Setup</a>.</p>
 
             @if (_availablePlayers.Count == 0)
             {
@@ -107,9 +119,9 @@
                                @bind="_newName" placeholder="e.g. The Eighth Sept" />
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label text-warning fw-bold">Player Roster</label>
+                        <label class="form-label text-warning fw-bold">Army Sheet</label>
                         <select class="form-select bg-dark text-white border-secondary" @bind="_newPlayerId">
-                            <option value="">— Select Player —</option>
+                            <option value="">— Select Army Sheet —</option>
                             @foreach (var p in _availablePlayers)
                             {
                                 <option value="@p.Id">@PlayerLabel(p.Id) — @p.CatalogueName</option>
@@ -131,6 +143,7 @@
                 </div>
             }
         </div>
+        }
     }
 </div>
 
@@ -205,6 +218,13 @@
     private string _newPlayerId = "";
     private int _newSupply = 1000;
     private List<RosterPlayer> _availablePlayers = new();
+    private List<Warhammer.Models.Campaign.CampaignPlayer> _players = new();
+    private bool _isGm;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private string? SeatName(OrderOfBattle o) =>
+        o.SeatId is { } seat && _players.FirstOrDefault(p => p.Id == seat)?.Name is { Length: > 0 } n ? n : null;
 
     protected override void OnInitialized()
     {
@@ -215,7 +235,9 @@
     {
         if (!firstRender || _loaded) return;
 
+        _isGm = AuthState is not null && (await AuthState).User.IsInRole(GmIdentity.Role);
         await CrusadeMgr.LoadAllCrusadesAsync();
+        _players = (await CampaignSvc.LoadCampaignAsync()).Players.ToList();
 
         // Roster discovery — same pattern as WoundCalculator.razor
         var playerIds = await RosterLoader.GetActivePlayerIdsAsync();
@@ -234,7 +256,7 @@
 
     private async Task Create()
     {
-        if (string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newPlayerId)) return;
+        if (!_isGm || string.IsNullOrWhiteSpace(_newName) || string.IsNullOrEmpty(_newPlayerId)) return;
 
         var player = _availablePlayers.FirstOrDefault(p => p.Id == _newPlayerId);
         if (player is null) return;
@@ -251,7 +273,8 @@
             PlayerId = player.Id,
             Faction = player.CatalogueName,
             DetachmentName = detachment,
-            SupplyLimit = _newSupply > 0 ? _newSupply : 1000
+            SupplyLimit = _newSupply > 0 ? _newSupply : 1000,
+            IsGmArmy = true,
         };
         await CrusadeMgr.SaveCrusadeAsync(c);
         Nav.NavigateTo($"crusade/{c.Id}");
@@ -261,6 +284,7 @@
 
     private async Task Delete(string id)
     {
+        if (!_isGm) return;
         var crusade = CrusadeMgr.GetCrusade(id);
         var name = string.IsNullOrWhiteSpace(crusade?.ArmyName) ? "this crusade" : $"\"{crusade!.ArmyName}\"";
         var confirmed = await JS.InvokeAsync<bool>("confirm", $"Delete {name}? This cannot be undone.");
