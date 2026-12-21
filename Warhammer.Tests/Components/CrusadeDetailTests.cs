@@ -194,6 +194,26 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
     }
 
     [Fact]
+    public async Task Non_gm_cannot_switch_the_army_to_a_gm_army()
+    {
+        AsGuest();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        cut.FindAll("[aria-label='Who plays this army']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Gm_can_switch_the_army_to_a_gm_army()
+    {
+        AsGm();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        cut.FindAll("[aria-label='Who plays this army'] button").Should().HaveCount(2);
+    }
+
+    [Fact]
     public async Task Non_gm_with_an_empty_list_sees_no_hint()
     {
         AsGuest();
