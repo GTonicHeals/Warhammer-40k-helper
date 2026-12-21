@@ -203,8 +203,8 @@
             </div>
         }
 
-        @* Player armies get units only from the GM's buy list (the panel above, GM only). *@
-        @if (_crusade.IsGmArmy)
+        @* Player armies get units only from the GM's buy list (the panel above, GM only); GM armies only from the GM. *@
+        @if (_crusade.IsGmArmy && _isGm)
         {
         <div class="add-unit-form mb-3">
             @if (string.IsNullOrEmpty(_crusade.PlayerId))
@@ -579,7 +579,7 @@
     </div>
 }
 
-@if (_showAddUnitModal && _crusade is { IsGmArmy: true })
+@if (_showAddUnitModal && _isGm && _crusade is { IsGmArmy: true })
 {
     <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseAddUnitModal"></div>
     <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseAddUnitModal">

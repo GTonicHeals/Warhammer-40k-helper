@@ -118,6 +118,7 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
     [Fact]
     public async Task Adding_a_unit_takes_its_size_from_the_roster()
     {
+        AsGm();
         _webRoot.WriteRosterFile("p1", RosterJson);
         await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1", IsGmArmy = true });
         var cut = Render("A");
@@ -211,6 +212,18 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
         var cut = Render("A");
 
         cut.FindAll("[aria-label='Who plays this army'] button").Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Non_gm_cannot_add_units_to_a_gm_army()
+    {
+        AsGuest();
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "G", ArmyName = "Hollow Wing", PlayerId = "p1", IsGmArmy = true });
+        var cut = Render("G");
+
+        cut.FindAll(".add-unit-form").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Select Unit to Add");
     }
 
     [Fact]
