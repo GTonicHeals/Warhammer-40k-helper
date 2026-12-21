@@ -61,7 +61,7 @@ public class CampaignSwitchingTests : SqliteTestBase
 
         second.Id.Should().NotBe(first.Id);
         second.CampaignName.Should().Be("Second");
-        second.Players.Select(p => p.Id).Should().BeEquivalentTo(new[] { "p1", "p2" });
+        second.Players.Should().BeEmpty("the GM sets players up on the Campaign Setup page");
         second.MapNodes.Should().BeEmpty();
         second.Requisitions.Should().HaveCount(7);
         (await Svc().GetCurrentCampaignIdAsync()).Should().Be(second.Id);

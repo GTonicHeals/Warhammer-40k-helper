@@ -34,6 +34,7 @@ builder.Services.AddScoped<GameStateService>();
 builder.Services.AddScoped<StratagemService>();
 builder.Services.AddScoped<WoundCalcStateService>();
 builder.Services.AddScoped<CrusadeManagerService>();
+builder.Services.AddScoped<PlayerSetupService>();
 builder.Services.AddScoped<CrusadeLocalStorageImporter>();
 builder.Services.AddScoped<Warhammer.Services.Crusade.PostBattleService>();
 builder.Services.AddSingleton<CampaignChangeNotifier>();
@@ -51,6 +52,8 @@ using (var scope = app.Services.CreateScope())
     var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>();
     await using var ctx = await factory.CreateDbContextAsync();
     await DbBootstrap.MigrateAsync(ctx);
+    var seated = await SeatBackfill.RunAsync(ctx);
+    if (seated > 0) app.Logger.LogInformation("SeatBackfill seated {Count} legacy player armies", seated);
 
     var gmSeeder   = scope.ServiceProvider.GetRequiredService<GmNoteSeeder>();
     var nodeSeeder = scope.ServiceProvider.GetRequiredService<NodeSeeder>();

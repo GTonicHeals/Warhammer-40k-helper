@@ -35,7 +35,7 @@
             var factionCss = face is not null
                 ? ""
                 : node is Territory territory
-                ? territory.ControllingPlayerId switch
+                ? HolderKey(territory.ControllingPlayerId) switch
                 {
                     "p1" => "node-p1",
                     "p2" => "node-p2",
@@ -245,6 +245,11 @@
     [Parameter] public bool   AllowPan  { get; set; }
     [Parameter] public string CssClass  { get; set; } = "";
     [Parameter] public IReadOnlyDictionary<string, NodeFace>? Faces { get; set; }
+    // The campaign's seats: a holder's colour follows its seat. Without them the holder id is used as-is.
+    [Parameter] public IEnumerable<CampaignPlayer>? Players { get; set; }
+
+    private string? HolderKey(string? holder) =>
+        holder is null || Players is null ? holder : PlayerTheme.SeatColourKey(holder, Players);
     [Parameter] public string? PartyNodeId { get; set; }
     [Parameter] public string? PartyTokenUrl { get; set; }
 

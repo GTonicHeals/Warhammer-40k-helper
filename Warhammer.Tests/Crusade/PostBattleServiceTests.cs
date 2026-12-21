@@ -626,4 +626,43 @@ public class PostBattleServiceTests : SqliteTestBase
         t.OwnerKnown.Should().BeTrue();
         t.KnownControllingPlayerId.Should().Be("p1");
     }
+
+    [Fact]
+    public async Task Two_players_on_one_sheet_are_told_apart_by_seat()
+    {
+        var campaign = await Campaigns().LoadCampaignAsync();
+        campaign.Players.Clear();
+        campaign.Players.Add(new CampaignPlayer { Id = "s1", Name = "Aun'Va" });
+        campaign.Players.Add(new CampaignPlayer { Id = "s2", Name = "Shadowsun" });
+        campaign.MapNodes.Add(new Territory { Id = "t1", Name = "Hab" });
+        var crusades = Crusades();
+        await crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "A", PlayerId = "p1", SeatId = "s1",
+            Units = { new CrusadeUnitCard { Id = "a1", UnitName = "A1" } } });
+        await crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "B", ArmyName = "B", PlayerId = "p1", SeatId = "s2",
+            Units = { new CrusadeUnitCard { Id = "b1", UnitName = "B1" } } });
+        var battle = new BattleRecord
+        {
+            Status = BattleStatus.Mustered, PointsLimit = 1000, MissionName = "Take and Hold",
+            Player1Id = "s1", Player2Id = "s2", Player1OrderId = "A", Player2OrderId = "B",
+            WinnerPlayerId = "s2", CapturedTerritoryId = "t1",
+            UnitResults =
+            {
+                // One Marked for Greatness per side: would be refused if both sides shared a key.
+                new BattleUnitResult { CardId = "a1", PlayerId = "s1", MarkedForGreatness = true },
+                new BattleUnitResult { CardId = "b1", PlayerId = "s2", MarkedForGreatness = true },
+            }
+        };
+        campaign.BattleHistory.Add(battle);
+        await Campaigns().SaveCampaignAsync(campaign);
+
+        await Svc().CompleteAsync(battle.Id);
+
+        var after = await Campaigns().LoadCampaignAsync();
+        after.Players.Single(p => p.Id == "s2").Wins.Should().Be(1);
+        after.Players.Single(p => p.Id == "s1").Losses.Should().Be(1);
+        var t1 = after.MapNodes.OfType<Territory>().Single(t => t.Id == "t1");
+        (t1.ControllingPlayerId, t1.ControllingOrderId).Should().Be(("s2", null));
+        var orders = await Crusades().LoadAllCrusadesAsync();
+        orders.Single(o => o.Id == "A").Units.Single().Xp.Should().Be(orders.Single(o => o.Id == "B").Units.Single().Xp);
+    }
 }

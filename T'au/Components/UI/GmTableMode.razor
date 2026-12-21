@@ -77,7 +77,7 @@
         </aside>
 
         <section class="gt-map" aria-label="Campaign map">
-            <CampaignMap Nodes="Campaign.MapNodes"
+            <CampaignMap Nodes="Campaign.MapNodes" Players="Campaign.Players"
                          MapNotes="Campaign.GmNotebook.Where(n => n.X >= 0).ToList()"
                          Surface="WorldSurfaceSettings.From(Campaign)"
                          AllowPan="true"
@@ -328,7 +328,7 @@
     // Only a player army can be the party; a dangling or GM army id counts as "not set".
     private OrderOfBattle? PartyArmy =>
         Expedition?.PartyOrderId is { } id && _ordersById.TryGetValue(id, out var o) && !o.IsGmArmy ? o : null;
-    private string? PartySeat => string.IsNullOrEmpty(PartyArmy?.PlayerId) ? null : PartyArmy.PlayerId;
+    private string? PartySeat => string.IsNullOrEmpty(PartyArmy?.SideKey) ? null : PartyArmy.SideKey;
     private string? PartyFaction => PartyArmy?.Faction;
 
     private ElementReference _searchRef;
@@ -744,9 +744,9 @@
     private (string Css, string Label) OwnerOf(Node node)
     {
         if (node is not Territory { ControllingPlayerId: { } pid }) return ("", node is CampaignEvent ? "Event" : "Unclaimed");
-        var name = Campaign.Players.FirstOrDefault(p => p.Id == pid)?.Name;
-        var label = string.IsNullOrWhiteSpace(name) ? (pid == "p1" ? "Player 1" : pid == "p2" ? "Player 2" : pid) : name;
-        return (pid is "p1" or "p2" ? pid : "", label);
+        var label = PlayerView.SideName(pid, Campaign.Players, _ordersById.Values);
+        var key = PlayerTheme.SeatColourKey(pid, Campaign.Players);
+        return (key is "p1" or "p2" ? key : "", label);
     }
 
     // ── Finding ─────────────────────────────────────────────────────────

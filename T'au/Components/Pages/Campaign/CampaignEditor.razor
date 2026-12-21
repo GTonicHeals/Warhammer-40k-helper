@@ -38,6 +38,13 @@ else
     }
     else
     {
+        @if (_campaign.Players.Count == 0)
+        {
+            <div id="no-players-banner" class="alert alert-warning d-flex align-items-center gap-2">
+                <i class="bi bi-people"></i> This campaign has no players yet.
+                <a href="campaign-setup" class="alert-link ms-auto">Set up players</a>
+            </div>
+        }
         <div class="d-flex align-items-center justify-content-between mb-3 gap-3 ce-topbar">
             <input class="form-control form-control-lg campaign-title-input"
                    @bind="_campaign.CampaignName"
@@ -51,6 +58,9 @@ else
                         aria-pressed="@(_playMode ? "true" : "false")" title="Find notes fast during a session"
                         @onclick="EnterPlayMode">Play</button>
             </div>
+            <a id="add-player" class="btn btn-outline-secondary flex-shrink-0" href="campaign-setup" title="Set up another player">
+                <i class="bi bi-person-plus me-1"></i> Add player
+            </a>
             <button class="btn btn-outline-secondary flex-shrink-0" @onclick="() => _showGmNotes = true"
                     title="GM Notes &amp; Lore">
                 <i class="bi bi-journal-text me-1"></i> GM Notes
@@ -137,7 +147,7 @@ else
                     <span class="text-muted small flex-shrink-0">Seed: @_campaign.MapSeed</span>
                 </div>
                 <CampaignMap @ref="_mapComponent"
-                             Nodes="_campaign.MapNodes"
+                             Nodes="_campaign.MapNodes" Players="_campaign.Players"
                              MapNotes="_campaign.GmNotebook.Where(n => n.X >= 0).ToList()"
                              Surface="WorldSurfaceSettings.From(_campaign)"
                              AllowDrag="true"
@@ -243,12 +253,11 @@ else
                     @if (_selectedNode is Territory territory)
                     {
                         var ctrl = territory.ControllingPlayerId;
-                        var (badgeClass, badgeLabel) = ctrl switch
-                        {
-                            "p1" => ("badge-p1", _campaign.Players.FirstOrDefault(p => p.Id == "p1")?.Name ?? "Player 1"),
-                            "p2" => ("badge-p2", _campaign.Players.FirstOrDefault(p => p.Id == "p2")?.Name ?? "Player 2"),
-                            _    => ("badge-neutral", "Neutral")
-                        };
+                        var ctrlPlayer = ctrl is null ? null : _campaign.Players.FirstOrDefault(p => p.Id == ctrl);
+                        var ctrlKey    = ctrlPlayer is null ? "" : PlayerTheme.SeatColourKey(ctrlPlayer.Id, _campaign.Players);
+                        var (badgeClass, badgeLabel) = ctrlPlayer is null
+                            ? ("badge-neutral", "Neutral")
+                            : (ctrlKey is "p1" or "p2" ? $"badge-{ctrlKey}" : "badge-neutral", ctrlPlayer.Name);
 
                         <div class="ce-editor-card">
                             <div class="ce-editor-header">
@@ -705,7 +714,7 @@ else
             var order = _gmArmies.FirstOrDefault(a => a.Id == id);
             if (order is null) return;
             territory.ControllingOrderId  = order.Id;
-            territory.ControllingPlayerId = string.IsNullOrEmpty(order.PlayerId) ? null : order.PlayerId;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(order.SideKey) ? null : order.SideKey;
         }
         else
         {

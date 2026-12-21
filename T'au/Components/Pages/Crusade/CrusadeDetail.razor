@@ -34,6 +34,9 @@
             <input class="form-control form-control-lg crusade-title-input"
                    @bind="_crusade.ArmyName" @bind:after="SaveAsync"
                    placeholder="Unnamed Crusade" />
+            @* Only the GM decides who plays an army: a player army turned GM army gets the open roster picker. *@
+            @if (_isGm)
+            {
             <div class="btn-group ms-2 flex-shrink-0" role="group" aria-label="Who plays this army">
                 <button type="button" class="btn @(!_crusade.IsGmArmy ? "btn-warning" : "btn-outline-warning")"
                         aria-pressed="@(!_crusade.IsGmArmy ? "true" : "false")" @onclick="() => SetGmArmy(false)">
@@ -44,6 +47,7 @@
                     <i class="bi bi-eye-fill me-1"></i>GM
                 </button>
             </div>
+            }
             <a href="crusade" class="btn btn-outline-secondary ms-2 text-nowrap flex-shrink-0"><i class="bi bi-arrow-left"></i> Back</a>
         </div>     
 
@@ -158,7 +162,21 @@
                                 <div class="small fst-italic text-secondary">@g.Note</div>
                             }
                         </div>
-                        <button class="btn btn-sm btn-outline-secondary ms-auto" data-remove-grant="@g.Id"
+                        @{ var missing = DatasheetOf(g) is null; var overBy = GrantRules.OverBy(_crusade, g); }
+                        @if (missing)
+                        {
+                            <span class="small ms-auto" style="color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> Datasheet not found</span>
+                        }
+                        else if (overBy > 0)
+                        {
+                            <span class="small ms-auto" style="color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> over Supply by @overBy</span>
+                        }
+                        <button class="btn btn-sm btn-warning @(missing || overBy > 0 ? "" : "ms-auto")" data-buy-grant="@g.Id"
+                                disabled="@(missing || overBy > 0)" aria-label="@($"Buy {g.DatasheetName} for the player")"
+                                title="Add this unit to the army; it spends Supply" @onclick="() => BuyForPlayerAsync(g)">
+                            <i class="bi bi-check2"></i> Buy
+                        </button>
+                        <button class="btn btn-sm btn-outline-secondary" data-remove-grant="@g.Id"
                                 aria-label="@($"Remove grant {g.DatasheetName}")" @onclick="() => RemoveGrantAsync(g.Id)">
                             <i class="bi bi-x-lg"></i>
                         </button>
@@ -167,27 +185,10 @@
                 @if (_grantPickerOpen)
                 {
                     <div class="grant-picker mt-2">
-                        <select id="grant-roster" class="form-select form-select-sm bg-dark text-white border-secondary mb-2"
-                                aria-label="Roster to grant from" value="@_grantRoster"
-                                @onchange="e => SetGrantRosterAsync(e.Value?.ToString() ?? string.Empty)">
-                            @foreach (var id in _rosterIds)
-                            {
-                                <option value="@id">@id.ToUpperInvariant() — @FactionOf(id)</option>
-                            }
-                        </select>
-                        <div class="wc-unit-grid mb-2">
-                            @foreach (var u in GrantPickerUnits)
-                            {
-                                <div class="wc-tile @(u.Name == _grantUnit ? "wc-tile-atk-on" : "")" data-grant-unit="@u.Name"
-                                     @onclick="() => _grantUnit = u.Name">
-                                    <div class="wc-tile-top">
-                                        <i class="bi bi-person-fill wc-tile-ico"></i>
-                                        <span class="wc-tile-name">@u.Name</span>
-                                    </div>
-                                    <div class="wc-tile-foot"><span style="font-size:0.75rem;color:#aaa;">@GrantRules.PointsOf(u) pts</span></div>
-                                </div>
-                            }
-                        </div>
+                        <UnitSheetPicker SelectId="grant-roster" Label="Roster to grant from" RosterIds="_rosterIds"
+                                         UnitsOf="GrantPickerUnitsOf" FactionOf="FactionOf" SelectedRoster="@_grantRoster"
+                                         SelectedRosterChanged="SetGrantRosterAsync" HighlightedUnit="@_grantUnit"
+                                         TileAttribute="data-grant-unit" OnPick="u => _grantUnit = u.Name" />
                         <input id="grant-note" class="form-control form-control-sm bg-dark text-white border-secondary"
                                placeholder="Why? (optional, e.g. Freed at Stockade 9)" aria-label="Grant note" @bind="_grantNote" />
                         <div class="d-flex gap-2 justify-content-end mt-2">
@@ -202,21 +203,11 @@
             </div>
         }
 
+        @* Player armies get units only from the GM's buy list (the panel above, GM only); GM armies only from the GM. *@
+        @if (_crusade.IsGmArmy && _isGm)
+        {
         <div class="add-unit-form mb-3">
-            @if (!_crusade.IsGmArmy)
-            {
-                @if (_crusade.AvailableUnits.Count == 0)
-                {
-                    <p class="grant-empty text-muted mb-0"><em>No units available. Your Game Master grants units as the campaign unfolds.</em></p>
-                }
-                else
-                {
-                    <button class="btn btn-warning w-100 py-2 fw-bold" @onclick="OpenAddUnitModal">
-                        <i class="bi bi-plus-circle me-2"></i> Select Unit to Add (@_crusade.AvailableUnits.Count available)
-                    </button>
-                }
-            }
-            else if (string.IsNullOrEmpty(_crusade.PlayerId))
+            @if (string.IsNullOrEmpty(_crusade.PlayerId))
             {
                 <p class="text-muted mb-0">
                     <em>Add Unit unavailable — no bound player roster.</em>
@@ -235,6 +226,7 @@
                 </button>
             }
         </div>
+        }
 
         <details class="add-custom-trait-form mb-3" open="@_crusade.CustomTraits.Any()">
             <summary class="text-warning fw-semibold mb-2" style="cursor:pointer;">
@@ -587,68 +579,7 @@
     </div>
 }
 
-@if (_showAddUnitModal && _crusade is { IsGmArmy: false })
-{
-    <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseAddUnitModal"></div>
-    <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseAddUnitModal">
-        <div class="modal-dialog modal-dialog-centered modal-lg" @onclick:stopPropagation="true">
-            <div class="modal-content bg-dark border-warning text-light">
-                <div class="modal-header border-secondary">
-                    <h5 class="modal-title text-warning"><i class="bi bi-person-plus me-2"></i>Select Unit to Add</h5>
-                    <button type="button" class="btn-close btn-close-white" aria-label="Close" @onclick="CloseAddUnitModal"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="small text-secondary">Units your Game Master has made available. Buying one spends Supply.</p>
-                    <div class="wc-unit-grid">
-                        @foreach (var g in _crusade.AvailableUnits)
-                        {
-                            var missing = DatasheetOf(g) is null;
-                            var overBy = GrantRules.OverBy(_crusade, g);
-                            <button type="button" class="wc-tile @(g.Id == _selectedGrantId ? "wc-tile-atk-on" : "")"
-                                    data-buy-grant="@g.Id" disabled="@(missing || overBy > 0)"
-                                    title="@(missing ? "This datasheet is no longer in its roster file" : overBy > 0 ? $"Buying this unit puts the Order of Battle {overBy} pts over its Supply Limit" : null)"
-                                    @onclick="() => PickGrant(g)">
-                                <span class="wc-tile-top">
-                                    <i class="bi bi-person-fill wc-tile-ico"></i>
-                                    <span class="wc-tile-name">@g.DatasheetName</span>
-                                </span>
-                                <span class="grant-source">@FactionOf(g.RosterId)</span>
-                                @if (!string.IsNullOrEmpty(g.Note))
-                                {
-                                    <span class="grant-note">@g.Note</span>
-                                }
-                                <span class="wc-tile-foot">
-                                    @if (missing)
-                                    {
-                                        <span class="me-auto" style="font-size:0.7rem;color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> Datasheet not found</span>
-                                    }
-                                    else if (overBy > 0)
-                                    {
-                                        <span class="me-auto" style="font-size:0.7rem;color:#ff6b6b;"><i class="bi bi-exclamation-triangle"></i> +@overBy over</span>
-                                    }
-                                    <span style="font-size:0.75rem;color:#aaa;">@g.Points pts</span>
-                                </span>
-                            </button>
-                        }
-                    </div>
-                </div>
-                <div class="modal-footer border-secondary d-flex justify-content-between">
-                    <label class="form-check-label">
-                        <input type="checkbox" class="form-check-input me-1" @bind="_newUnitCharacter" /> CHARACTER
-                    </label>
-                    <div class="d-flex gap-2">
-                        <button class="btn btn-outline-secondary" @onclick="CloseAddUnitModal">Cancel</button>
-                        <button class="btn btn-warning" @onclick="BuyGrantAsync" disabled="@string.IsNullOrEmpty(_selectedGrantId)">
-                            <i class="bi bi-plus-lg"></i> Confirm Add
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-}
-
-@if (_showAddUnitModal && _crusade is { IsGmArmy: true })
+@if (_showAddUnitModal && _isGm && _crusade is { IsGmArmy: true })
 {
     <div class="modal-backdrop fade show" style="cursor:pointer" @onclick="CloseAddUnitModal"></div>
     <div class="modal fade show d-block" tabindex="-1" role="dialog" @onclick="CloseAddUnitModal">
@@ -870,7 +801,7 @@
     private bool _newUnitCharacter;
     private bool _showAddUnitModal = false;
     private void OpenAddUnitModal() => _showAddUnitModal = true;
-    private void CloseAddUnitModal() { _showAddUnitModal = false; _selectedUnitKey = ""; _unitSearch = ""; _selectedGrantId = ""; }
+    private void CloseAddUnitModal() { _showAddUnitModal = false; _selectedUnitKey = ""; _unitSearch = ""; }
 
     // ── Granted units ───────────────────────────────────────────────────
     // Only the GM (see Services/Auth/GmIdentity.cs) grants and removes; players buy from the list.
@@ -885,7 +816,6 @@
     private bool _grantPickerOpen;
     private IReadOnlyList<string> _rosterIds = [];
     private string _grantRoster = "", _grantUnit = "", _grantNote = "";
-    private string _selectedGrantId = "";
 
     private async Task EnsureRosterAsync(string rosterId)
     {
@@ -911,8 +841,8 @@
     private string FactionOf(string rosterId) =>
         _factionByRoster.TryGetValue(rosterId, out var f) && f != "" ? f : rosterId.ToUpperInvariant();
 
-    private IEnumerable<Selection> GrantPickerUnits =>
-        _unitsByRoster.TryGetValue(_grantRoster, out var units) ? units.Values.OrderBy(u => u.Name) : [];
+    private IEnumerable<Selection> GrantPickerUnitsOf(string rosterId) =>
+        _unitsByRoster.TryGetValue(rosterId, out var units) ? units.Values.OrderBy(u => u.Name) : [];
 
     private async Task ToggleGrantPickerAsync()
     {
@@ -951,21 +881,13 @@
         await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Remove(o, grantId));
     }
 
-    // Picking a tile defaults the CHARACTER checkbox from the datasheet keywords.
-    private void PickGrant(GrantedUnit g)
+    // The GM buys a granted unit for the player; Supply is checked against the stored army.
+    private async Task BuyForPlayerAsync(GrantedUnit grant)
     {
-        _selectedGrantId = g.Id;
-        _newUnitCharacter = DatasheetOf(g) is { } sel && CrusadeUnitFlags.FromKeywords(RosterHelper.GetKeywords(sel)).IsCharacter;
-    }
-
-    private async Task BuyGrantAsync()
-    {
-        if (_crusade?.AvailableUnits.FirstOrDefault(g => g.Id == _selectedGrantId) is not { } grant) return;
-        var (datasheet, isCharacter) = (DatasheetOf(grant), _newUnitCharacter);
-        // Bought or not (the GM may have removed it meanwhile), the list now shows what is stored.
-        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Buy(o, grant.Id, datasheet, isCharacter));
-        CloseAddUnitModal();
-        _newUnitCharacter = false;
+        if (_crusade is null) return;
+        var datasheet = DatasheetOf(grant);
+        // Bought or not (another tab may have changed it meanwhile), the panel now shows what is stored.
+        await CrusadeMgr.UpdateGrantsAsync(_crusade.Id, o => GrantRules.Buy(o, grant.Id, datasheet));
     }
 
     private string _unitSearch = "";
@@ -1137,7 +1059,7 @@
     // Player armies list first in the Wound Calculator, the Game Master's after them.
     private async Task SetGmArmy(bool isGm)
     {
-        if (_crusade is null || _crusade.IsGmArmy == isGm) return;
+        if (!_isGm || _crusade is null || _crusade.IsGmArmy == isGm) return;
         _crusade.IsGmArmy = isGm;
         await SaveAsync();
     }

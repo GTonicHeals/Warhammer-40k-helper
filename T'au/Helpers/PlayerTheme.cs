@@ -2,6 +2,14 @@ namespace Warhammer.Helpers;
 
 public static class PlayerTheme
 {
+    // The colour key for a battle side: a seat takes the p-colour of its place among the campaign's
+    // players (ordered by id), so s1/s2 look like p1/p2 did. A key that is not a seat gets "".
+    public static string SeatColourKey(string sideKey, IEnumerable<Warhammer.Models.Campaign.CampaignPlayer> players)
+    {
+        var index = players.Select(p => p.Id).OrderBy(id => id, StringComparer.Ordinal).ToList().IndexOf(sideKey);
+        return index < 0 ? "" : $"p{index + 1}";
+    }
+
     public static string GetColor(string playerId) => playerId.ToLowerInvariant() switch
     {
         "p1" => "#ffc107",

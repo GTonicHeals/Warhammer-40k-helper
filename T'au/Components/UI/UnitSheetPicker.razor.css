@@ -1,0 +1,37 @@
+/* The picker's own copy of the unit tile look, so it renders the same on any page. */
+.wc-unit-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    max-height: 400px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #3a3a3a #1a1a1a;
+    padding-right: 2px;
+}
+.wc-unit-grid::-webkit-scrollbar { width: 4px; }
+.wc-unit-grid::-webkit-scrollbar-track { background: #1a1a1a; }
+.wc-unit-grid::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 2px; }
+.wc-tile {
+    background: #242424;
+    border: 1px solid #333;
+    border-radius: 4px;
+    padding: 7px 8px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 50px;
+    transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+    user-select: none;
+}
+.wc-tile:hover { background: #2c2c2c; border-color: #555; }
+.wc-tile-atk-on {
+    border-color: #c0392b !important;
+    background: rgba(192,57,43,0.14) !important;
+    box-shadow: 0 0 0 1px #c0392b inset;
+}
+.wc-tile-top { display: flex; align-items: flex-start; gap: 5px; }
+.wc-tile-ico { font-size: 0.65rem; color: #555; flex-shrink: 0; margin-top: 2px; }
+.wc-tile-name { font-size: 0.78rem; font-weight: 600; color: #d0d0d0; line-height: 1.25; word-break: break-word; }
+.wc-tile-foot { display: flex; justify-content: flex-end; }

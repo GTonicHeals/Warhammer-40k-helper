@@ -207,4 +207,43 @@ public class MusterTests : SqliteTestBase, IDisposable
         _ctx.Dispose();
         base.Dispose();
     }
+
+    [Fact]
+    public async Task Two_players_on_the_same_sheet_can_muster_against_each_other()
+    {
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "X", ArmyName = "Sept", PlayerId = "p1", SeatId = "s1",
+            Units = { new CrusadeUnitCard { Id = "x1", UnitName = "Breachers", TotalPoints = 90 } } });
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "Y", ArmyName = "Other Sept", PlayerId = "p1", SeatId = "s2",
+            Units = { new CrusadeUnitCard { Id = "y1", UnitName = "Strike", TotalPoints = 90 } } });
+        var cut = _ctx.RenderComponent<Muster>();
+        cut.WaitForElement("#order1");
+
+        await cut.Find("#order1").ChangeAsync(new ChangeEventArgs { Value = "X" });
+        cut.Find("#order2 option[value='Y']").HasAttribute("disabled").Should().BeFalse();
+        await cut.Find("#order2").ChangeAsync(new ChangeEventArgs { Value = "Y" });
+        await cut.Find("input[data-card='x1']").ChangeAsync(new ChangeEventArgs { Value = true });
+        await cut.Find("input[data-card='y1']").ChangeAsync(new ChangeEventArgs { Value = true });
+        await cut.Find("#begin-battle").ClickAsync(new MouseEventArgs());
+
+        cut.WaitForAssertion(() =>
+            _ctx.Services.GetRequiredService<NavigationManager>().Uri.Should().MatchRegex("/battle/.+/post$"));
+        var campaign = await new CampaignManagerService(CreateFactory(), NullLogger<CampaignManagerService>.Instance).LoadCampaignAsync();
+        var battle = campaign.BattleHistory.Should().ContainSingle().Subject;
+        battle.Player1Id.Should().Be("s1");
+        battle.Player2Id.Should().Be("s2");
+        battle.UnitResults.Select(r => r.PlayerId).Should().BeEquivalentTo(new[] { "s1", "s2" });
+    }
+
+    [Fact]
+    public async Task Same_unseated_sheet_cannot_be_on_both_sides()
+    {
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "G1", ArmyName = "Wing", PlayerId = "p3", IsGmArmy = true });
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "G2", ArmyName = "Wing 2", PlayerId = "p3", IsGmArmy = true });
+        var cut = _ctx.RenderComponent<Muster>();
+        cut.WaitForElement("#order1");
+
+        await cut.Find("#order1").ChangeAsync(new ChangeEventArgs { Value = "G1" });
+
+        cut.Find("#order2 option[value='G2']").HasAttribute("disabled").Should().BeTrue();
+    }
 }

@@ -434,6 +434,9 @@ namespace Warhammer.Data.Migrations
                     b.Property<int>("RequisitionPoints")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("SeatId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("SupplyLimit")
                         .HasColumnType("INTEGER");
 

@@ -118,6 +118,7 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
     [Fact]
     public async Task Adding_a_unit_takes_its_size_from_the_roster()
     {
+        AsGm();
         _webRoot.WriteRosterFile("p1", RosterJson);
         await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1", IsGmArmy = true });
         var cut = Render("A");
@@ -180,77 +181,100 @@ public class CrusadeDetailTests : SqliteTestBase, IDisposable
     }
 
     [Fact]
-    public async Task Guest_sees_grants_but_no_grant_controls()
+    public async Task Non_gm_sees_no_trace_of_the_buy_list()
     {
         AsGuest();
         await SeedGrantAsync(Intercessors());
         var cut = Render("A");
 
         cut.FindAll("#grant-panel").Should().BeEmpty();
-        cut.FindAll("#grant-open").Should().BeEmpty();
-        cut.FindAll("[data-remove-grant]").Should().BeEmpty();
-        await Click(cut, ".add-unit-form button");
-        var tile = cut.Find("[data-buy-grant='g1']");
-        tile.TextContent.Should().Contain("Intercessor Squad").And.Contain("Came over with Vey").And.Contain("Space Marines");
-        tile.HasAttribute("disabled").Should().BeFalse();
+        cut.FindAll(".add-unit-form").Should().BeEmpty();
+        cut.FindAll("[data-buy-grant]").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Intercessor Squad").And.NotContain("Came over with Vey")
+            .And.NotContain("Available to buy").And.NotContain("Select Unit to Add").And.NotContain("No units available");
     }
 
     [Fact]
-    public async Task Player_buys_a_grant()
+    public async Task Non_gm_cannot_switch_the_army_to_a_gm_army()
     {
         AsGuest();
         await SeedGrantAsync(Intercessors());
         var cut = Render("A");
 
-        await Click(cut, ".add-unit-form button");
-        await Click(cut, "[data-buy-grant='g1']");
-        await Click(cut, ".modal-footer .btn-warning");
-
-        var order = await OrderAsync("A");
-        order.AvailableUnits.Should().BeEmpty();
-        var card = order.Units.Should().ContainSingle().Subject;
-        (card.DatasheetName, card.SourceRosterId, card.TotalPoints, card.ModelCount).Should().Be(("Intercessor Squad", "p3", 80, 5));
+        cut.FindAll("[aria-label='Who plays this army']").Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Grant_over_supply_is_disabled()
+    public async Task Gm_can_switch_the_army_to_a_gm_army()
     {
-        AsGuest();
-        await SeedGrantAsync(Intercessors(), limit: 100, used: 50);
+        AsGm();
+        await SeedGrantAsync(Intercessors());
         var cut = Render("A");
 
-        await Click(cut, ".add-unit-form button");
-
-        var tile = cut.Find("[data-buy-grant='g1']");
-        tile.HasAttribute("disabled").Should().BeTrue();
-        tile.TextContent.Should().Contain("+30 over");
+        cut.FindAll("[aria-label='Who plays this army'] button").Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task Grant_with_missing_datasheet_is_disabled()
+    public async Task Non_gm_cannot_add_units_to_a_gm_army()
     {
         AsGuest();
-        await SeedGrantAsync(new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Ghost Squad", Points = 50 });
-        var cut = Render("A");
+        _webRoot.WriteRosterFile("p1", RosterJson);
+        await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "G", ArmyName = "Hollow Wing", PlayerId = "p1", IsGmArmy = true });
+        var cut = Render("G");
 
-        await Click(cut, ".add-unit-form button");
-
-        var tile = cut.Find("[data-buy-grant='g1']");
-        tile.HasAttribute("disabled").Should().BeTrue();
-        tile.TextContent.Should().Contain("Datasheet not found");
+        cut.FindAll(".add-unit-form").Should().BeEmpty();
+        cut.Markup.Should().NotContain("Select Unit to Add");
     }
 
     [Fact]
-    public async Task Empty_list_shows_the_message()
+    public async Task Non_gm_with_an_empty_list_sees_no_hint()
     {
         AsGuest();
         _webRoot.WriteRosterFile("p1", RosterJson);
         await Crusades.SaveCrusadeAsync(new OrderOfBattle { Id = "A", ArmyName = "Sept", PlayerId = "p1" });
         var cut = Render("A");
 
-        cut.Find(".grant-empty").TextContent.Trim()
-            .Should().Be("No units available. Your Game Master grants units as the campaign unfolds.");
+        cut.FindAll(".grant-empty").Should().BeEmpty();
         cut.FindAll("[data-unit]").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Gm_buys_a_grant_for_the_player()
+    {
+        AsGm();
+        await SeedGrantAsync(Intercessors());
+        var cut = Render("A");
+
+        await Click(cut, "#grant-panel [data-buy-grant='g1']");
+
+        var order = await OrderAsync("A");
+        order.AvailableUnits.Should().BeEmpty();
+        var card = order.Units.Should().ContainSingle().Subject;
+        (card.DatasheetName, card.SourceRosterId, card.TotalPoints, card.ModelCount).Should().Be(("Intercessor Squad", "p3", 80, 5));
+        cut.WaitForAssertion(() => cut.FindAll("[data-buy-grant]").Should().BeEmpty());
+    }
+
+    [Fact]
+    public async Task Gm_buy_is_blocked_over_supply()
+    {
+        AsGm();
+        await SeedGrantAsync(Intercessors(), limit: 100, used: 50);
+        var cut = Render("A");
+
+        var buy = cut.Find("#grant-panel [data-buy-grant='g1']");
+        buy.HasAttribute("disabled").Should().BeTrue();
+        cut.Find("#grant-panel").TextContent.Should().Contain("over Supply by 30");
+    }
+
+    [Fact]
+    public async Task Gm_buy_with_missing_datasheet_is_disabled()
+    {
+        AsGm();
+        await SeedGrantAsync(new GrantedUnit { Id = "g1", RosterId = "p3", DatasheetName = "Ghost Squad", Points = 50 });
+        var cut = Render("A");
+
+        cut.Find("#grant-panel [data-buy-grant='g1']").HasAttribute("disabled").Should().BeTrue();
+        cut.Find("#grant-panel").TextContent.Should().Contain("Datasheet not found");
     }
 
     [Fact]

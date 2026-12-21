@@ -1,0 +1,42 @@
+@using Warhammer.Models
+@using Warhammer.Services.Crusade
+@* An army sheet selector and the sheet's units as tiles. The parent loads sheets and decides what a pick does. *@
+
+<select id="@SelectId" class="form-select form-select-sm bg-dark text-white border-secondary mb-2 @SelectClass"
+        aria-label="@Label" value="@SelectedRoster"
+        @onchange="e => SelectedRosterChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)">
+    @foreach (var id in RosterIds)
+    {
+        <option value="@id">@id.ToUpperInvariant() — @FactionOf(id)</option>
+    }
+</select>
+<div class="wc-unit-grid mb-2">
+    @foreach (var u in UnitsOf(SelectedRoster))
+    {
+        <div class="wc-tile @(u.Name == HighlightedUnit ? "wc-tile-atk-on" : "")" @attributes="TileAttributes(u)"
+             @onclick="() => OnPick.InvokeAsync(u)">
+            <div class="wc-tile-top">
+                <i class="bi bi-person-fill wc-tile-ico"></i>
+                <span class="wc-tile-name">@u.Name</span>
+            </div>
+            <div class="wc-tile-foot"><span style="font-size:0.75rem;color:#aaa;">@GrantRules.PointsOf(u) pts</span></div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string? SelectId { get; set; }
+    [Parameter] public string SelectClass { get; set; } = "";
+    [Parameter] public string Label { get; set; } = "Army sheet";
+    [Parameter] public IReadOnlyList<string> RosterIds { get; set; } = [];
+    [Parameter] public Func<string, IEnumerable<Selection>> UnitsOf { get; set; } = _ => [];
+    [Parameter] public Func<string, string> FactionOf { get; set; } = id => id.ToUpperInvariant();
+    [Parameter] public string SelectedRoster { get; set; } = "";
+    [Parameter] public EventCallback<string> SelectedRosterChanged { get; set; }
+    [Parameter] public string? HighlightedUnit { get; set; }
+    [Parameter] public EventCallback<Selection> OnPick { get; set; }
+    // The data attribute each tile carries with its unit name, for tests and scripts.
+    [Parameter] public string TileAttribute { get; set; } = "data-unit";
+
+    private Dictionary<string, object> TileAttributes(Selection u) => new() { [TileAttribute] = u.Name };
+}

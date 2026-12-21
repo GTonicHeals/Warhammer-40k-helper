@@ -1,3 +1,5 @@
+using FluentAssertions;
+using Warhammer.Helpers;
 namespace Warhammer.Tests.Helpers;
 
 /// <summary>
@@ -177,5 +179,17 @@ public class PlayerThemeTests
         var label = PlayerTheme.GetLabel("P2");
 
         Assert.Equal("P2", label);
+    }
+
+    [Fact]
+    public void Seat_colour_follows_seat_order()
+    {
+        var seats = new List<Warhammer.Models.Campaign.CampaignPlayer> { new() { Id = "s2" }, new() { Id = "s1" } };
+        PlayerTheme.SeatColourKey("s2", seats).Should().Be("p2");
+        PlayerTheme.SeatColourKey("s1", seats).Should().Be("p1");
+
+        var legacy = new List<Warhammer.Models.Campaign.CampaignPlayer> { new() { Id = "p1" }, new() { Id = "p2" } };
+        PlayerTheme.SeatColourKey("p1", legacy).Should().Be("p1");
+        PlayerTheme.SeatColourKey("p4", legacy).Should().Be("", "a key that is not a seat gets no player colour");
     }
 }

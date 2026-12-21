@@ -130,7 +130,7 @@ else
 
         <section id="book-map" class="mb-4">
             <h2 class="h5 text-warning">Map</h2>
-            <CampaignMap Nodes="c.MapNodes"
+            <CampaignMap Nodes="c.MapNodes" Players="c.Players"
                          MapNotes="c.GmNotebook.Where(n => n.X >= 0).ToList()"
                          Surface="WorldSurfaceSettings.From(c)"
                          IsReadOnly="true"

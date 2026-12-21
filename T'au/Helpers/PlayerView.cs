@@ -49,9 +49,17 @@ public static class PlayerView
             SeenOwnerKind.Party => partySeat,
             SeenOwnerKind.Seat => seen.Seat,
             SeenOwnerKind.GmArmy when seen.OrderId != null && orders.TryGetValue(seen.OrderId, out var o)
-                => string.IsNullOrEmpty(o.PlayerId) ? null : o.PlayerId,
+                => string.IsNullOrEmpty(o.SideKey) ? null : o.SideKey,
             _ => null,
         };
+
+    // A battle side's display name: the campaign player's name, else the army keyed by it, else the key.
+    public static string SideName(string sideKey, IEnumerable<CampaignPlayer> players, IEnumerable<OrderOfBattle> orders)
+    {
+        if (players.FirstOrDefault(p => p.Id == sideKey)?.Name is { Length: > 0 } name) return name;
+        if (orders.FirstOrDefault(o => o.SideKey == sideKey) is { } o && !string.IsNullOrWhiteSpace(o.ArmyName)) return o.ArmyName;
+        return sideKey.ToUpperInvariant();
+    }
 
     public static OwnerTally Tally(IEnumerable<Territory> visible, string? partySeat)
     {
