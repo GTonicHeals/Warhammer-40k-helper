@@ -51,6 +51,8 @@ using (var scope = app.Services.CreateScope())
     var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>();
     await using var ctx = await factory.CreateDbContextAsync();
     await DbBootstrap.MigrateAsync(ctx);
+    var seated = await SeatBackfill.RunAsync(ctx);
+    if (seated > 0) app.Logger.LogInformation("SeatBackfill seated {Count} legacy player armies", seated);
 
     var gmSeeder   = scope.ServiceProvider.GetRequiredService<GmNoteSeeder>();
     var nodeSeeder = scope.ServiceProvider.GetRequiredService<NodeSeeder>();
