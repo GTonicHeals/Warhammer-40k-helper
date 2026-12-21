@@ -1,0 +1,189 @@
+@page "/campaign-setup"
+@rendermode InteractiveServer
+@using Warhammer.Models
+@using Warhammer.Services
+@using Warhammer.Services.Crusade
+@inject PlayerSetupService Setup
+@inject RosterLoadService Rosters
+@inject NavigationManager Nav
+
+@if (!_isGm)
+{
+    <PageTitle>GM only</PageTitle>
+    <GmOnlyNotice />
+}
+else
+{
+<PageTitle>Campaign Setup</PageTitle>
+
+<div class="rules-container">
+    <div class="header-section text-center mb-4">
+        <h1 class="page-title text-warning"><i class="bi bi-people me-2"></i>Campaign Setup</h1>
+        <p class="text-muted">Each player is a Crusade army. Pick their home army sheet and the units they start with, from any sheet.</p>
+    </div>
+
+    @if (!_loaded)
+    {
+        <p class="text-center text-muted"><em>Loading army sheets…</em></p>
+    }
+    else
+    {
+        @if (_error is not null)
+        {
+            <div class="alert alert-danger">@_error</div>
+        }
+
+        @for (var i = 0; i < _drafts.Count; i++)
+        {
+            var d = _drafts[i];
+            var used = d.Units.Sum(u => u.Points);
+            <div class="setup-player card bg-dark border-secondary mb-3" @key="d">
+                <div class="card-header border-secondary d-flex align-items-center">
+                    <span class="text-warning fw-semibold">Player @(i + 1)</span>
+                    @if (_drafts.Count > 1)
+                    {
+                        <button class="btn btn-sm btn-outline-secondary ms-auto" aria-label="@($"Remove player {i + 1}")"
+                                @onclick="() => _drafts.Remove(d)"><i class="bi bi-x-lg"></i></button>
+                    }
+                </div>
+                <div class="card-body">
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-3">
+                            <label class="form-label small text-warning mb-1">Player name</label>
+                            <input class="form-control form-control-sm bg-dark text-white border-secondary setup-name" @bind="d.Name" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small text-warning mb-1">Home army sheet</label>
+                            <select class="form-select form-select-sm bg-dark text-white border-secondary setup-sheet"
+                                    value="@d.Sheet" @onchange="e => SetSheet(d, e.Value?.ToString() ?? string.Empty)">
+                                <option value="">— choose —</option>
+                                @foreach (var id in _rosterIds)
+                                {
+                                    <option value="@id">@id.ToUpperInvariant() — @FactionOf(id)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small text-warning mb-1">Army name</label>
+                            <input class="form-control form-control-sm bg-dark text-white border-secondary setup-army"
+                                   placeholder="Defaults to the player name" @bind="d.Army" />
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small text-warning mb-1">Supply Limit</label>
+                            <input type="number" min="1" class="form-control form-control-sm bg-dark text-white border-secondary setup-supply"
+                                   @bind="d.Supply" />
+                        </div>
+                    </div>
+
+                    <div class="d-flex align-items-center mb-2">
+                        <span class="text-warning fw-semibold small">Starting units</span>
+                        <span class="ms-auto small setup-total @(used > d.Supply ? "text-danger" : "text-secondary")">@used / @d.Supply pts</span>
+                    </div>
+                    @if (d.Units.Count == 0)
+                    {
+                        <p class="small text-secondary"><em>No starting units yet. Pick from any army sheet below.</em></p>
+                    }
+                    @foreach (var u in d.Units.ToList())
+                    {
+                        <div class="setup-unit d-flex align-items-center gap-2 small py-1 border-top border-secondary">
+                            <span>@u.Name</span>
+                            <span class="text-secondary">@FactionOf(u.Roster) · @u.Points pts</span>
+                            <button class="btn btn-sm btn-outline-secondary ms-auto py-0" aria-label="@($"Remove {u.Name}")"
+                                    @onclick="() => d.Units.Remove(u)"><i class="bi bi-x"></i></button>
+                        </div>
+                    }
+                    <div class="mt-2">
+                        <UnitSheetPicker Label="Army sheet to pick starting units from" RosterIds="_rosterIds"
+                                         UnitsOf="UnitsIn" FactionOf="FactionOf" SelectedRoster="@d.PickRoster"
+                                         SelectedRosterChanged="id => d.PickRoster = id" TileAttribute="data-setup-unit"
+                                         OnPick="u => d.Units.Add(new PickedUnit(d.PickRoster, u.Name, GrantRules.PointsOf(u)))" />
+                    </div>
+                </div>
+            </div>
+        }
+
+        <div class="d-flex gap-2 justify-content-end">
+            <button id="setup-add-player" class="btn btn-outline-warning" @onclick="AddDraft">
+                <i class="bi bi-person-plus me-1"></i> Add player
+            </button>
+            <button id="setup-done" class="btn btn-warning" disabled="@_busy" @onclick="DoneAsync">
+                <i class="bi bi-check-lg me-1"></i> Done
+            </button>
+        </div>
+    }
+</div>
+}
+
+@code {
+    private sealed record PickedUnit(string Roster, string Name, int Points);
+
+    private sealed class Draft
+    {
+        public string Name { get; set; } = "";
+        public string Sheet { get; set; } = "";
+        public string Army { get; set; } = "";
+        public int Supply { get; set; } = 1000;
+        public string PickRoster { get; set; } = "";
+        public List<PickedUnit> Units { get; } = new();
+    }
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _isGm, _loaded, _busy;
+    private string? _error;
+    private IReadOnlyList<string> _rosterIds = [];
+    private readonly Dictionary<string, IReadOnlyDictionary<string, Selection>> _units = new();
+    private readonly Dictionary<string, string> _factions = new();
+    private readonly List<Draft> _drafts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isGm = AuthState is not null && (await AuthState).User.IsInRole(GmIdentity.Role);
+        if (!_isGm) return;
+
+        _rosterIds = await Rosters.GetActivePlayerIdsAsync();
+        foreach (var id in _rosterIds)
+        {
+            _units[id] = await Rosters.UnitsByNameAsync(id);
+            var catalogue = (await Rosters.LoadRosterAsync(id))?.Roster?.Forces?.FirstOrDefault()?.CatalogueName ?? "";
+            var cut = catalogue.LastIndexOf(" - ", StringComparison.Ordinal);
+            _factions[id] = cut >= 0 ? catalogue[(cut + 3)..] : catalogue;
+        }
+        AddDraft();
+        _loaded = true;
+    }
+
+    private IEnumerable<Selection> UnitsIn(string rosterId) =>
+        _units.TryGetValue(rosterId, out var units) ? units.Values.OrderBy(u => u.Name) : [];
+
+    private string FactionOf(string rosterId) =>
+        _factions.TryGetValue(rosterId, out var f) && f != "" ? f : rosterId.ToUpperInvariant();
+
+    private void AddDraft() => _drafts.Add(new Draft { PickRoster = _rosterIds.FirstOrDefault() ?? "" });
+
+    // Choosing the home sheet also opens it in the picker, where most starting units come from.
+    private void SetSheet(Draft d, string sheet)
+    {
+        d.Sheet = sheet;
+        if (sheet != "") d.PickRoster = sheet;
+    }
+
+    private async Task DoneAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var drafts = _drafts.Select(d => new PlayerDraft(d.Name, d.Sheet, d.Army, d.Supply,
+                d.Units.Select(u => new StartingUnit(u.Roster, u.Name)).ToList())).ToList();
+            await Setup.AddPlayersAsync(drafts);
+            Nav.NavigateTo("campaign-editor", forceLoad: true);
+        }
+        catch (ArgumentException ex)
+        {
+            _error = ex.Message;
+            _busy = false;
+        }
+    }
+}

@@ -435,7 +435,7 @@
     {
         _busy = true;
         await CampaignSvc.CreateCampaignAsync(_newName);   // blank keeps the default name
-        Nav.NavigateTo("campaign-editor", forceLoad: true);
+        Nav.NavigateTo("campaign-setup", forceLoad: true);
     }
 
     private void StartRename(CampaignSummary c)
