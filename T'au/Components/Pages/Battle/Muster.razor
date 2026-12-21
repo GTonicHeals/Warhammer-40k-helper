@@ -68,11 +68,11 @@
                             <select id="order@(s)" class="form-select form-select-sm bg-dark text-white border-secondary"
                                     value="@(orderId ?? "")" @onchange="e => SelectOrder(s, (string?)e.Value)">
                                 <option value="">— choose —</option>
-                                @{ var otherPlayer = Order(s == 1 ? _order2Id : _order1Id)?.PlayerId; }
+                                @{ var otherPlayer = Order(s == 1 ? _order2Id : _order1Id)?.SideKey; }
                                 @foreach (var o in _orders)
                                 {
-                                    var taken = !string.IsNullOrEmpty(otherPlayer) && o.PlayerId == otherPlayer;
-                                    <option value="@o.Id" disabled="@taken">@Label(o)@(taken ? $" — {otherPlayer!.ToUpperInvariant()} is on Side {3 - s}" : "")</option>
+                                    var taken = !string.IsNullOrEmpty(otherPlayer) && o.SideKey == otherPlayer;
+                                    <option value="@o.Id" disabled="@taken">@Label(o)@(taken ? $" — {SideLabel(otherPlayer!)} is on Side {3 - s}" : "")</option>
                                 }
                             </select>
                         </div>
@@ -150,6 +150,7 @@
 
     private bool _loaded, _saving;
     private List<OrderOfBattle> _orders = new();
+    private List<CampaignPlayer> _players = new();
     private string? _order1Id, _order2Id;
     private int _pointsLimit = 2000;
     private string _mission = MissionCatalog.PrimaryMissions[0];
@@ -160,11 +161,16 @@
     protected override async Task OnInitializedAsync()
     {
         _orders = (await CrusadeMgr.LoadAllCrusadesAsync()).ToList();
+        _players = (await CampaignSvc.LoadCampaignAsync()).Players.ToList();
         _loaded = true;
     }
 
-    private static string Label(OrderOfBattle o) =>
-        $"{(string.IsNullOrWhiteSpace(o.ArmyName) ? "Unnamed Crusade" : o.ArmyName)} ({o.PlayerId.ToUpperInvariant()})";
+    private string Label(OrderOfBattle o) =>
+        $"{(string.IsNullOrWhiteSpace(o.ArmyName) ? "Unnamed Crusade" : o.ArmyName)} ({SideLabel(o.SideKey)})";
+
+    // A seat shows its player's name; an unseated army shows its army sheet id.
+    private string SideLabel(string sideKey) =>
+        _players.FirstOrDefault(p => p.Id == sideKey)?.Name is { Length: > 0 } n ? n : sideKey.ToUpperInvariant();
 
     private static int PointsOf(OrderOfBattle? order, HashSet<string> picked) =>
         order?.Units.Where(u => picked.Contains(u.Id)).Sum(u => u.TotalPoints) ?? 0;
@@ -186,10 +192,10 @@
     private string MissionName => _mission == OtherMission ? _missionOther.Trim() : _mission;
 
     // Begin needs two different Orders, a non-empty Crusade Army per side within the limit, and a mission name.
-    // Sides are told apart by PlayerId through the Post-battle Sequence, so each needs its own player.
+    // Sides are told apart by SideKey (seat, or army sheet for a GM army) through the Post-battle Sequence, so each needs its own player.
     private bool PlayersDiffer =>
         Order(_order1Id) is { } a && Order(_order2Id) is { } b
-        && !string.IsNullOrEmpty(a.PlayerId) && !string.IsNullOrEmpty(b.PlayerId) && a.PlayerId != b.PlayerId;
+        && !string.IsNullOrEmpty(a.SideKey) && !string.IsNullOrEmpty(b.SideKey) && a.SideKey != b.SideKey;
 
     private bool CanBegin =>
         Order(_order1Id) is not null && Order(_order2Id) is not null && _order1Id != _order2Id && PlayersDiffer
@@ -225,12 +231,12 @@
             Status         = BattleStatus.Mustered,
             PointsLimit    = _pointsLimit,
             MissionName    = MissionName,
-            Player1Id      = o1.PlayerId,
-            Player2Id      = o2.PlayerId,
+            Player1Id      = o1.SideKey,
+            Player2Id      = o2.SideKey,
             Player1OrderId = o1.Id,
             Player2OrderId = o2.Id,
-            UnitResults    = o1.Units.Where(u => _picked1.Contains(u.Id)).Select(u => ResultFor(u, o1.PlayerId))
-                             .Concat(o2.Units.Where(u => _picked2.Contains(u.Id)).Select(u => ResultFor(u, o2.PlayerId)))
+            UnitResults    = o1.Units.Where(u => _picked1.Contains(u.Id)).Select(u => ResultFor(u, o1.SideKey))
+                             .Concat(o2.Units.Where(u => _picked2.Contains(u.Id)).Select(u => ResultFor(u, o2.SideKey)))
                              .ToList()
         };
 

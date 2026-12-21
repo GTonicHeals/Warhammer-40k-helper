@@ -194,7 +194,7 @@ else
                         @foreach (var player in _campaign.Players)
                         {
                             var terr      = _terrByPid.GetValueOrDefault(player.Id);
-                            var nameClass = player.Id == "p1" ? "wr-text-p1" : "wr-text-p2";
+                            var nameClass = $"wr-text-{PlayerTheme.SeatColourKey(player.Id, _campaign.Players)}";
                             <div class="wr-standing-row">
                                 <span class="wr-standing-name @nameClass">@player.Name.ToUpperInvariant()</span>
                                 <div class="wr-standing-stats">
@@ -230,7 +230,8 @@ else
                                     @foreach (var b in _campaign.BattleHistory.OrderByDescending(b => b.DatePlayed))
                                     {
                                         var wName  = _campaign.Players.FirstOrDefault(p => p.Id == b.WinnerPlayerId)?.Name ?? b.WinnerPlayerId;
-                                        var wClass = b.WinnerPlayerId == "p1" ? "wr-text-p1" : b.WinnerPlayerId == "p2" ? "wr-text-p2" : "";
+                                        var wKey   = PlayerTheme.SeatColourKey(b.WinnerPlayerId, _campaign.Players);
+                                        var wClass = wKey is "p1" or "p2" ? $"wr-text-{wKey}" : "";
                                         <tr class="wr-battle-row" @key="b.Id">
                                             <td class="wr-muted wr-nowrap">@b.DatePlayed.ToString("MM-dd")</td>
                                             <td>@b.MissionName</td>
@@ -320,7 +321,7 @@ else
     private OwnerTally _tally = new(0, 0, 0, 0);
     private Dictionary<string, int> _terrByPid = new();
 
-    private string? PartySeat    => string.IsNullOrEmpty(_party?.PlayerId) ? null : _party.PlayerId;
+    private string? PartySeat    => string.IsNullOrEmpty(_party?.SideKey) ? null : _party.SideKey;
     private string? PartyFaction => _party?.Faction;
     private string  PartyColour  => FactionArt.For(PartyFaction).Colour;
     private string  PartyName    => string.IsNullOrWhiteSpace(PartyFaction) ? "Player" : FactionArt.For(PartyFaction).Name;

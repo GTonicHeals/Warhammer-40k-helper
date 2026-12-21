@@ -115,4 +115,15 @@ public class PlayerViewTests
         PlayerView.SeenSeat(new SeenOwner(SeenOwnerKind.Party), Orders(), Seat).Should().Be(Seat);
         PlayerView.SeenSeat(new SeenOwner(SeenOwnerKind.Unknown), Orders(), Seat).Should().BeNull();
     }
+
+    [Fact]
+    public void SideName_prefers_player_then_army()
+    {
+        var players = new[] { new CampaignPlayer { Id = "s1", Name = "Aun'Va" } };
+        var orders  = new[] { new OrderOfBattle { ArmyName = "Hollow Wing", PlayerId = "p3", IsGmArmy = true } };
+
+        PlayerView.SideName("s1", players, orders).Should().Be("Aun'Va");
+        PlayerView.SideName("p3", players, orders).Should().Be("Hollow Wing");
+        PlayerView.SideName("p9", players, orders).Should().Be("P9");
+    }
 }

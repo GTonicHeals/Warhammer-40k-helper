@@ -243,12 +243,11 @@ else
                     @if (_selectedNode is Territory territory)
                     {
                         var ctrl = territory.ControllingPlayerId;
-                        var (badgeClass, badgeLabel) = ctrl switch
-                        {
-                            "p1" => ("badge-p1", _campaign.Players.FirstOrDefault(p => p.Id == "p1")?.Name ?? "Player 1"),
-                            "p2" => ("badge-p2", _campaign.Players.FirstOrDefault(p => p.Id == "p2")?.Name ?? "Player 2"),
-                            _    => ("badge-neutral", "Neutral")
-                        };
+                        var ctrlPlayer = ctrl is null ? null : _campaign.Players.FirstOrDefault(p => p.Id == ctrl);
+                        var ctrlKey    = ctrlPlayer is null ? "" : PlayerTheme.SeatColourKey(ctrlPlayer.Id, _campaign.Players);
+                        var (badgeClass, badgeLabel) = ctrlPlayer is null
+                            ? ("badge-neutral", "Neutral")
+                            : (ctrlKey is "p1" or "p2" ? $"badge-{ctrlKey}" : "badge-neutral", ctrlPlayer.Name);
 
                         <div class="ce-editor-card">
                             <div class="ce-editor-header">
@@ -705,7 +704,7 @@ else
             var order = _gmArmies.FirstOrDefault(a => a.Id == id);
             if (order is null) return;
             territory.ControllingOrderId  = order.Id;
-            territory.ControllingPlayerId = string.IsNullOrEmpty(order.PlayerId) ? null : order.PlayerId;
+            territory.ControllingPlayerId = string.IsNullOrEmpty(order.SideKey) ? null : order.SideKey;
         }
         else
         {
